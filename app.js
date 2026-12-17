@@ -1172,15 +1172,16 @@ const GIT_HELP_TEXT = [
   'Git console commands:',
   '  git init | git clone <url> | git status | git add <file|.>',
   '  git commit -m "<message>" | git log',
-  '  git branch [name] | git branch -d <name>',
+  '  git branch [-l|--list] | git branch [name] | git branch -d <name>',
+  '  git branch --show-current',
   '  git checkout <branch> | git checkout -b <branch>',
   '  git diff | git reset --hard',
   '  git remote add <name> <url> | git remote -v',
   '  git push [remote] [branch] | git pull [remote] [branch]',
   '  git proxy | git proxy set <url> | git proxy reset',
   '  git config http.proxy [url]',
-  '  git config user.name "<name>" | git config user.email "<email>"',
-  '  git config github.token <PAT> | git config --unset github.token',
+  '  git config user.name ["<name>"] | git config user.email ["<email>"]',
+  '  git config github.token [<PAT>] | git config --unset github.token',
   '  help | clear'
 ].join('\n');
 
@@ -1208,6 +1209,20 @@ async function runGitOperation(args) {
   if (subcommand === 'config') {
     const config = readGitConfig();
     if (argv.length === 1 && argv[0] === 'http.proxy') return getGitProxy();
+    if (argv.length === 1 && (argv[0] === 'user.name' || argv[0] === 'user.email')) {
+      return config[argv[0]] || '(not set)';
+    }
+    if (argv.length === 2 && argv[0] === '--get' &&
+        ['user.name', 'user.email', 'github.token', 'http.proxy'].includes(argv[1])) {
+      if (argv[1] === 'http.proxy') return getGitProxy();
+      if (argv[1] === 'github.token') {
+        return config.token ? 'GitHub token is configured (value hidden).' : 'No GitHub token configured.';
+      }
+      return config[argv[1]] || '(not set)';
+    }
+    if (argv.length === 1 && argv[0] === 'github.token') {
+      return config.token ? 'GitHub token is configured (value hidden).' : 'No GitHub token configured.';
+    }
     if (argv.length === 2 && argv[0] === 'http.proxy') {
       config.proxy = normalizeGitProxy(argv[1]);
       saveGitConfig(config);
@@ -1296,10 +1311,13 @@ async function runGitOperation(args) {
     ).join('\n') || 'No commits yet.';
   }
   if (subcommand === 'branch') {
-    if (!argv.length) {
+    if (!argv.length || (argv.length === 1 && ['-l', '--list'].includes(argv[0]))) {
       const current = await git.currentBranch({ fs, dir });
       const branches = await git.listBranches({ fs, dir });
       return branches.map(name => `${name === current ? '* ' : '  '}${name}`).join('\n') || 'No branches.';
+    }
+    if (argv.length === 1 && argv[0] === '--show-current') {
+      return (await git.currentBranch({ fs, dir })) || '';
     }
     if (argv.length === 1 && argv[0] !== '-d') {
       await git.branch({ fs, dir, ref: argv[0] });
@@ -1309,7 +1327,7 @@ async function runGitOperation(args) {
       await git.deleteBranch({ fs, dir, ref: argv[1] });
       return `Deleted branch ${argv[1]}.`;
     }
-    throw new Error('Usage: git branch [name] | git branch -d <name>');
+    throw new Error(`Usage: git branch [name] | git branch -d <name> (received: ${argv.join(' ') || '(no arguments)'})`);
   }
   if (subcommand === 'checkout') {
     const create = argv[0] === '-b';

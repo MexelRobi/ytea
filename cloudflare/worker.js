@@ -2,11 +2,13 @@ addEventListener('fetch', e => e.respondWith(handle(e.request)))
 
 const ok = (req, u) => {
   if (req.method === 'OPTIONS') return true
-  if (!u.pathname.startsWith('/https://github.com')) return false
+  const fullUrlPath = u.pathname.startsWith('/https://github.com')
+  const hostOnlyPath = u.pathname.startsWith('/github.com')
+  if (!fullUrlPath && !hostOnlyPath) return false
 
   let target
   try {
-    target = new URL(u.pathname.slice(1) + u.search)
+    target = getGitTarget(u)
   } catch {
     return false
   }
@@ -21,11 +23,17 @@ const ok = (req, u) => {
       req.headers.get('content-type') === 'application/x-git-receive-pack-request')
 }
 
+const getGitTarget = u => {
+  const path = u.pathname.slice(1)
+  const url = path.startsWith('https://') ? path : `https://${path}`
+  return new URL(url + u.search)
+}
+
 async function handle(req){
   const src=new URL(req.url)
-  if(!ok(req,src)) return new Response('Forbidden',{status:403})
+  if(!ok(req,src)) return new Response('Forbidden',{status:403,headers:cors(req)})
 
-  const target = src.pathname.slice(1) + src.search
+  const target = getGitTarget(src)
 
   if(req.method==='OPTIONS')
     return new Response(null,{status:200,headers:cors(req)})
