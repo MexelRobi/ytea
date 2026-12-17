@@ -59,6 +59,8 @@ Projects live in `localStorage`:
 - `ytea_pure_active_ws_v4` — last active project
 - `ytea_official_catalog_v1` — cached HTML/CSS autocomplete catalogs
 
+Git working trees and `.git` metadata live in IndexedDB per workspace. Git credentials are stored separately in `ytea_git_auth`, and snapshots made before Git replaces workspace files are stored in `ytea_pure_workspaces_v4_backup`.
+
 Clearing site data resets projects to the default demo. Very large assets may hit browser storage limits.
 
 ---

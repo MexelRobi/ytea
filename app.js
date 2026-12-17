@@ -1,8 +1,11 @@
 const STORAGE_KEY = 'ytea_pure_workspaces_v4';
 const ACTIVE_PROJECT_KEY = 'ytea_pure_active_ws_v4';
 const CATALOG_CACHE_KEY = 'ytea_official_catalog_v1';
-const GITHUB_TOKEN_KEY = 'ytea_github_pat_v1';
-const GITHUB_API_ROOT = 'https://api.github.com';
+const GIT_AUTH_KEY = 'ytea_git_auth';
+const GIT_BACKUP_KEY = 'ytea_pure_workspaces_v4_backup';
+const ISOGIT_URL = 'https://esm.sh/isomorphic-git@1.30.1';
+const LIGHTNING_FS_URL = 'https://esm.sh/@isomorphic-git/lightning-fs@4.6.2';
+const GIT_CORS_PROXY = 'https://isomorphic-git.org';
 
 const MDN_CSS_URL = 'https://cdn.jsdelivr.net/npm/mdn-data@2.18.0/css/properties.json';
 const HTML_TAGS_URL = 'https://cdn.jsdelivr.net/npm/html-tags@3.3.1/html-tags.json';
@@ -272,8 +275,9 @@ let acItems = [];
 let acSelectedIndex = 0;
 let acTokenStart = 0;
 let acDebounceTimer = null;
-let githubStatusTimer = null;
-let githubBusy = false;
+let gitModulesPromise = null;
+let gitCommandQueue = Promise.resolve();
+const gitFilesystems = new Map();
 
 let UI_TAG_SUGGESTIONS = [];
 let CSS_MODIFIER_SUGGESTIONS = [];
@@ -426,6 +430,8 @@ function ensureProjectShape(proj) {
   if (!proj || typeof proj !== 'object') return proj;
   if (!Array.isArray(proj.files)) proj.files = [];
   if (!Array.isArray(proj.assets)) proj.assets = [];
+  delete proj.githubConfig;
+  delete proj.githubSyncBaselines;
   if (!Array.isArray(proj.openTabs)) {
     proj.openTabs = proj.files.map(f => ({ type: 'file', id: f.id }));
   } else {
@@ -638,6 +644,8 @@ function getExplorerEntries(proj) {
 
 function loadProjects() {
   const raw = localStorage.getItem(STORAGE_KEY);
+  let removedLegacyGitData = false;
+  let migratedWorkspaceSchema = false;
   if (raw) {
     try { projects = JSON.parse(raw); } catch { projects = []; }
   }
@@ -654,23 +662,97 @@ function loadProjects() {
     }];
     saveProjects();
   } else {
-    projects.forEach(ensureProjectShape);
+    projects = projects.map(proj => {
+      if (proj && (proj.githubConfig || proj.githubSyncBaselines)) removedLegacyGitData = true;
+      if (proj && ((Array.isArray(proj.files) && proj.files.some(file => Object.keys(file).some(key => key !== 'name' && key !== 'content'))) ||
+          (Array.isArray(proj.assets) && proj.assets.some(asset => Object.keys(asset).some(key => key !== 'path' && key !== 'dataBase64'))))) {
+        migratedWorkspaceSchema = true;
+      }
+      if (proj && (!Object.prototype.hasOwnProperty.call(proj, 'activeFileName') ||
+          (Array.isArray(proj.openTabs) && proj.openTabs.some(tab => tab.id && !tab.name && !tab.path)))) {
+        migratedWorkspaceSchema = true;
+      }
+      return hydrateStoredProject(proj);
+    });
   }
   const savedWs = localStorage.getItem(ACTIVE_PROJECT_KEY);
   activeProjectId = projects.some(p => p.id === savedWs) ? savedWs : projects[0].id;
+  if (removedLegacyGitData || migratedWorkspaceSchema) saveProjects();
 }
 
-function saveProjects() {
+function hydrateStoredProject(proj) {
+  if (!proj || typeof proj !== 'object') return proj;
+  const oldFiles = Array.isArray(proj.files) ? proj.files : [];
+  const oldAssets = Array.isArray(proj.assets) ? proj.assets : [];
+  const oldFileIds = new Map(oldFiles.map(file => [file.id, file.name]));
+  const oldAssetPaths = new Map(oldAssets.map(asset => [asset.id, asset.path]));
+  const activeFileName = proj.activeFileName ||
+    oldFiles.find(file => file.id === proj.activeFileId)?.name;
+  const files = oldFiles.map(file => ({
+    id: generateId('file'),
+    name: String(file.name || ''),
+    content: String(file.content || '')
+  }));
+  const assets = oldAssets.map(asset => ({
+    id: generateId('asset'),
+    path: normalizeAssetPath(asset.path),
+    mimeType: getZenopackMime(asset.path),
+    dataBase64: String(asset.dataBase64 || ''),
+    size: asset.size || Math.floor(String(asset.dataBase64 || '').length * 0.75)
+  }));
+  const tabs = Array.isArray(proj.openTabs)
+    ? proj.openTabs
+    : files.map(file => ({ type: 'file', name: file.name }));
+  proj.files = files;
+  proj.assets = assets;
+  proj.activeFileId = files.find(file => file.name === activeFileName)?.id || (files[0] && files[0].id) || null;
+  proj.openTabs = tabs.map(tab => {
+    if (tab.type === 'file') {
+      const name = tab.name || oldFileIds.get(tab.id);
+      const file = files.find(item => item.name === name);
+      return file ? { type: 'file', id: file.id } : null;
+    }
+    if (tab.type === 'asset') {
+      const path = tab.path || oldAssetPaths.get(tab.id);
+      const asset = assets.find(item => item.path === path);
+      return asset ? { type: 'asset', id: asset.id } : null;
+    }
+    return tab;
+  }).filter(Boolean);
+  delete proj.activeFileName;
+  return ensureProjectShape(proj);
+}
+
+function saveProjects(options = {}) {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(projects));
+    const storedProjects = projects.map(proj => {
+      const stored = {
+        ...proj,
+        files: proj.files.map(({ name, content }) => ({ name, content })),
+        assets: proj.assets.map(({ path, dataBase64 }) => ({ path, dataBase64 })),
+        openTabs: proj.openTabs.map(tab => {
+          if (tab.type === 'file') {
+            return { type: 'file', name: proj.files.find(file => file.id === tab.id)?.name };
+          }
+          if (tab.type === 'asset') {
+            return { type: 'asset', path: proj.assets.find(asset => asset.id === tab.id)?.path };
+          }
+          return tab;
+        }),
+        activeFileName: proj.files.find(file => file.id === proj.activeFileId)?.name || null
+      };
+      delete stored.activeFileId;
+      return stored;
+    });
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(storedProjects));
     localStorage.setItem(ACTIVE_PROJECT_KEY, activeProjectId);
     if (statusSave) statusSave.textContent = 'Saved';
   } catch (err) {
     console.error(err);
     if (statusSave) statusSave.textContent = 'Save failed';
     showToast('Could not save — assets may be too large for browser storage');
+    if (options.throwOnError) throw err;
   }
-  scheduleGithubStatus();
 }
 
 function getActiveProject() {
@@ -714,477 +796,519 @@ function base64ToBytes(b64) {
   return bytes;
 }
 
-function getGitConfig(proj = getActiveProject()) {
-  if (!proj.githubConfig || typeof proj.githubConfig !== 'object') {
-    proj.githubConfig = { repo: '', branch: 'main' };
+async function loadGitModules() {
+  if (!gitModulesPromise) {
+    gitModulesPromise = Promise.all([
+      import(ISOGIT_URL),
+      import(`${ISOGIT_URL}/http/web`),
+      import(LIGHTNING_FS_URL)
+    ]).then(([gitModule, httpModule, fsModule]) => ({
+      git: gitModule.default || gitModule,
+      http: httpModule.default || httpModule,
+      LightningFS: fsModule.default || fsModule
+    })).catch(error => {
+      gitModulesPromise = null;
+      throw new Error(`Could not load browser Git dependencies: ${error.message}`);
+    });
   }
-  if (typeof proj.githubConfig.repo !== 'string') proj.githubConfig.repo = '';
-  if (typeof proj.githubConfig.branch !== 'string' || !proj.githubConfig.branch) proj.githubConfig.branch = 'main';
-  if (!proj.githubSyncBaselines || typeof proj.githubSyncBaselines !== 'object') proj.githubSyncBaselines = {};
-  return proj.githubConfig;
+  return gitModulesPromise;
 }
 
-function getGithubBaseline(proj, config = getGitConfig(proj)) {
-  const key = `${config.repo}@${config.branch}`;
-  const baselines = proj.githubSyncBaselines || {};
-  return baselines[key] && typeof baselines[key] === 'object' ? baselines[key] : {};
-}
-
-function setGithubBaseline(proj, config, baseline) {
-  if (!proj.githubSyncBaselines || typeof proj.githubSyncBaselines !== 'object') proj.githubSyncBaselines = {};
-  proj.githubSyncBaselines[`${config.repo}@${config.branch}`] = baseline;
-}
-
-function githubRepoPath(repo) {
-  const parts = String(repo || '').trim().split('/');
-  if (parts.length !== 2 || !parts[0] || !parts[1] || parts.some(part => !/^[A-Za-z0-9_.-]+$/.test(part))) {
-    throw new Error('Enter a repository as owner/repo.');
+async function getGitContext(proj = getActiveProject()) {
+  if (!proj) throw new Error('Select a workspace first.');
+  const { git, http, LightningFS } = await loadGitModules();
+  let fs = gitFilesystems.get(proj.id);
+  if (!fs) {
+    const storage = new LightningFS(`ytea-git-${encodeURIComponent(proj.id)}`);
+    fs = storage.promises;
+    gitFilesystems.set(proj.id, fs);
   }
-  return parts.map(encodeURIComponent).join('/');
+  const dir = `/workspaces/${encodeURIComponent(proj.id)}`;
+  await makeGitDirectory(fs, dir);
+  return { git, http, fs, dir, proj };
 }
 
-function validateGithubPath(path) {
-  const normalized = String(path || '').replace(/\\/g, '/').replace(/^\/+/, '');
-  if (!normalized || normalized.split('/').some(part => !part || part === '.' || part === '..') || /[\u0000-\u001f]/.test(normalized)) {
-    throw new Error(`Invalid repository file path: ${path}`);
+async function makeGitDirectory(fs, dir) {
+  let current = '';
+  for (const part of dir.split('/').filter(Boolean)) {
+    current += `/${part}`;
+    try {
+      await fs.mkdir(current);
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+    }
+  }
+}
+
+function normalizeGitPath(path) {
+  const normalized = String(path || '').replace(/\\/g, '/');
+  const parts = normalized.split('/');
+  if (!normalized || normalized.startsWith('/') || parts.some(part => !part || part === '.' || part === '..') ||
+      parts.some(part => part.toLowerCase() === '.git') || /[\u0000-\u001f]/.test(normalized)) {
+    throw new Error(`Invalid workspace path: ${path}`);
   }
   return normalized;
 }
 
-async function githubApi(path, options = {}) {
-  const token = localStorage.getItem(GITHUB_TOKEN_KEY);
-  if (!token) throw new Error('Save a GitHub personal access token first.');
-  const response = await fetch(`${GITHUB_API_ROOT}${path}`, {
-    ...options,
-    headers: {
-      Accept: 'application/vnd.github+json',
-      Authorization: `Bearer ${token}`,
-      'X-GitHub-Api-Version': '2022-11-28',
-      ...(options.body ? { 'Content-Type': 'application/json' } : {}),
-      ...(options.headers || {})
+async function listGitFiles(fs, dir, includeGit = false) {
+  const files = [];
+  async function visit(folder, relative) {
+    for (const name of await fs.readdir(folder)) {
+      if (!includeGit && name.toLowerCase() === '.git') continue;
+      const path = relative ? `${relative}/${name}` : name;
+      const fullPath = `${folder}/${name}`;
+      const stat = await fs.stat(fullPath);
+      if (stat.isDirectory()) await visit(fullPath, path);
+      else if (stat.isFile()) files.push(path);
     }
-  });
-  const text = await response.text();
-  let data = null;
-  if (text) {
-    try { data = JSON.parse(text); } catch { data = text; }
   }
-  if (!response.ok) {
-    const message = data && typeof data === 'object' && data.message ? data.message : `${response.status} ${response.statusText}`;
-    throw new Error(`GitHub API: ${message}`);
-  }
-  return data;
+  await visit(dir, '');
+  return files;
 }
 
-async function gitBlobSha(bytes) {
-  if (!window.crypto || !window.crypto.subtle) throw new Error('This browser does not support secure file hashing. Open ytea in a modern browser.');
-  const header = new TextEncoder().encode(`blob ${bytes.length}\0`);
-  const content = new Uint8Array(header.length + bytes.length);
-  content.set(header);
-  content.set(bytes, header.length);
-  const digest = new Uint8Array(await window.crypto.subtle.digest('SHA-1', content));
-  return Array.from(digest, value => value.toString(16).padStart(2, '0')).join('');
+async function removeGitPath(fs, path) {
+  const stat = await fs.stat(path);
+  if (stat.isDirectory()) {
+    for (const name of await fs.readdir(path)) await removeGitPath(fs, `${path}/${name}`);
+    await fs.rmdir(path);
+  } else {
+    await fs.unlink(path);
+  }
 }
 
-async function getLocalGitEntries(proj) {
-  const entries = new Map();
+async function writeGitFile(fs, dir, path, data) {
+  const safePath = normalizeGitPath(path);
+  const fullPath = `${dir}/${safePath}`;
+  await makeGitDirectory(fs, fullPath.slice(0, fullPath.lastIndexOf('/')));
+  await fs.writeFile(fullPath, data);
+}
+
+async function syncWorkspaceToGit({ fs, dir, proj }) {
+  const desired = new Map();
   for (const file of proj.files || []) {
-    const path = validateGithubPath(file.name);
-    if (entries.has(path)) throw new Error(`Duplicate project path: ${path}`);
-    const bytes = new TextEncoder().encode(file.content || '');
-    entries.set(path, { path, bytes, sha: await gitBlobSha(bytes) });
+    const path = normalizeGitPath(file.name);
+    if (desired.has(path)) throw new Error(`Duplicate workspace path: ${path}`);
+    desired.set(path, new TextEncoder().encode(file.content || ''));
   }
   for (const asset of proj.assets || []) {
-    const path = validateGithubPath(normalizeAssetPath(asset.path));
-    if (entries.has(path)) throw new Error(`A source file and asset share the path: ${path}`);
-    const bytes = base64ToBytes(asset.dataBase64 || '');
-    entries.set(path, { path, bytes, sha: await gitBlobSha(bytes) });
+    const path = normalizeGitPath(normalizeAssetPath(asset.path));
+    if (desired.has(path)) throw new Error(`Multiple workspace items use path ${path}.`);
+    desired.set(path, base64ToBytes(asset.dataBase64 || ''));
   }
-  return entries;
+  for (const path of await listGitFiles(fs, dir)) {
+    if (!desired.has(path)) await fs.unlink(`${dir}/${path}`);
+  }
+  for (const [path, data] of desired) await writeGitFile(fs, dir, path, data);
 }
 
-async function getGitChanges(proj = getActiveProject()) {
-  const config = getGitConfig(proj);
-  const baseline = getGithubBaseline(proj, config);
-  const local = await getLocalGitEntries(proj);
-  const changes = [];
-  for (const [path, entry] of local) {
-    if (!Object.prototype.hasOwnProperty.call(baseline, path)) changes.push({ path, type: 'added' });
-    else if (baseline[path] !== entry.sha) changes.push({ path, type: 'modified' });
-  }
-  for (const path of Object.keys(baseline)) {
-    if (!local.has(path)) changes.push({ path, type: 'deleted' });
-  }
-  return { changes: changes.sort((a, b) => a.path.localeCompare(b.path)), local, baseline, config };
-}
-
-function renderGithubDiff(changes, target = document.getElementById('githubDiff')) {
-  if (!target) return;
-  if (!changes.length) {
-    target.textContent = 'No local changes since the last pull or push.';
-    return;
-  }
-  const counts = changes.reduce((acc, change) => {
-    acc[change.type] = (acc[change.type] || 0) + 1;
-    return acc;
-  }, {});
-  const summary = ['added', 'modified', 'deleted']
-    .filter(type => counts[type])
-    .map(type => `${counts[type]} ${type}`)
-    .join(' · ');
-  target.textContent = `${summary}\n${changes.map(change => `${change.type === 'added' ? '+' : change.type === 'deleted' ? '-' : '~'} ${change.path}`).join('\n')}`;
-}
-
-async function refreshGithubStatus() {
-  const status = document.getElementById('statusGit');
-  const statusText = document.getElementById('githubStatus');
-  const diff = document.getElementById('githubDiff');
-  const proj = getActiveProject();
-  if (!proj) return;
-  const config = getGitConfig(proj);
-  if (!config.repo) {
-    if (status) status.textContent = 'GitHub: not connected';
-    if (statusText) {
-      statusText.textContent = 'Not synced';
-      statusText.className = 'github-status';
+function snapshotWorkspace(proj) {
+  return {
+    timestamp: new Date().toISOString(),
+    workspaceId: proj.id,
+    workspace: {
+      name: proj.name,
+      files: (proj.files || []).map(file => ({ name: file.name, content: file.content || '' })),
+      assets: (proj.assets || []).map(asset => ({
+        path: normalizeAssetPath(asset.path),
+        dataBase64: asset.dataBase64 || ''
+      }))
     }
-    if (diff) diff.textContent = 'Choose a repository to see local changes.';
-    return;
+  };
+}
+
+function backupWorkspaceBeforeGitWrite(proj) {
+  const existing = localStorage.getItem(GIT_BACKUP_KEY);
+  let backups = [];
+  if (existing) {
+    backups = JSON.parse(existing);
+    if (!Array.isArray(backups)) throw new Error('Git backup storage is invalid; refusing to replace workspace data.');
   }
+  backups.push(snapshotWorkspace(proj));
   try {
-    const { changes } = await getGitChanges(proj);
-    const summary = changes.length ? `GitHub: ${changes.length} change${changes.length === 1 ? '' : 's'}` : 'GitHub: clean';
-    if (status) status.textContent = summary;
-    if (statusText) {
-      statusText.textContent = changes.length ? `${changes.length} local change${changes.length === 1 ? '' : 's'}` : `Clean · ${config.branch}`;
-      statusText.className = `github-status${changes.length ? ' warn' : ' ok'}`;
-    }
-    if (diff) renderGithubDiff(changes, diff);
+    localStorage.setItem(GIT_BACKUP_KEY, JSON.stringify(backups.slice(-5)));
   } catch (error) {
-    if (status) status.textContent = 'GitHub: status unavailable';
-    if (statusText) {
-      statusText.textContent = error.message;
-      statusText.className = 'github-status warn';
-    }
+    throw new Error(`Could not save the required workspace backup; Git changes were not applied to workspace storage: ${error.message}`);
   }
 }
 
-function scheduleGithubStatus() {
-  clearTimeout(githubStatusTimer);
-  githubStatusTimer = setTimeout(() => refreshGithubStatus(), 250);
-}
-
-function setGithubOutput(message) {
-  const output = document.getElementById('githubCommandOutput');
-  if (output) output.textContent = String(message || '');
-}
-
-function syncGithubControlsToProject() {
-  const proj = getActiveProject();
-  if (!proj) return;
-  const config = getGitConfig(proj);
-  config.repo = document.getElementById('githubRepoInput').value.trim();
-  config.branch = document.getElementById('githubBranchInput').value.trim() || 'main';
-  saveProjects();
-}
-
-function setGithubBusy(busy) {
-  githubBusy = busy;
-  ['githubFetchRepos', 'githubFetchBranches', 'githubCreateRepo', 'githubPull', 'githubPush', 'githubSaveToken']
-    .forEach(id => {
-      const button = document.getElementById(id);
-      if (button) button.disabled = busy;
-    });
-}
-
-async function githubListRepos() {
-  const select = document.getElementById('githubRepoSelect');
-  select.replaceChildren();
-  let page = 1;
-  const repos = [];
-  while (true) {
-    const batch = await githubApi(`/user/repos?per_page=100&sort=updated&page=${page}`);
-    if (!Array.isArray(batch)) throw new Error('GitHub returned an invalid repository list.');
-    repos.push(...batch);
-    if (batch.length < 100) break;
-    page++;
+async function syncGitToWorkspace({ fs, dir, proj }) {
+  const previousFileIds = new Map((proj.files || []).map(file => [file.name, file.id]));
+  const previousAssets = new Map((proj.assets || []).map(asset => [normalizeAssetPath(asset.path), asset]));
+  const entries = [];
+  for (const path of await listGitFiles(fs, dir)) {
+    const safePath = normalizeGitPath(path);
+    const bytes = new Uint8Array(await fs.readFile(`${dir}/${safePath}`));
+    entries.push({ path: safePath, bytes });
   }
-  select.add(new Option('Select a repository', ''));
-  repos.forEach(repo => select.add(new Option(`${repo.full_name}${repo.private ? ' · private' : ''}`, repo.full_name)));
-  const current = getGitConfig().repo;
-  if (repos.some(repo => repo.full_name === current)) select.value = current;
-  showToast(`Loaded ${repos.length} repositories`);
-}
-
-async function githubListBranches() {
-  const repo = document.getElementById('githubRepoInput').value.trim();
-  const encoded = githubRepoPath(repo);
-  const select = document.getElementById('githubBranchSelect');
-  select.replaceChildren();
-  let page = 1;
-  const branches = [];
-  while (true) {
-    const batch = await githubApi(`/repos/${encoded}/branches?per_page=100&page=${page}`);
-    if (!Array.isArray(batch)) throw new Error('GitHub returned an invalid branch list.');
-    branches.push(...batch);
-    if (batch.length < 100) break;
-    page++;
-  }
-  select.add(new Option('Select a branch', ''));
-  branches.forEach(branch => select.add(new Option(branch.name, branch.name)));
-  const configured = getGitConfig().branch;
-  if (branches.some(branch => branch.name === configured)) select.value = configured;
-  else if (branches.length === 1) select.value = branches[0].name;
-  if (select.value) document.getElementById('githubBranchInput').value = select.value;
-  showToast(`Loaded ${branches.length} branches`);
-}
-
-async function getGithubRef(repo, branch) {
-  const encodedRepo = githubRepoPath(repo);
-  const encodedBranch = encodeURIComponent(branch);
-  return githubApi(`/repos/${encodedRepo}/git/ref/heads/${encodedBranch}`);
-}
-
-async function getGithubTree(repo, treeSha) {
-  const encodedRepo = githubRepoPath(repo);
-  const tree = await githubApi(`/repos/${encodedRepo}/git/trees/${encodeURIComponent(treeSha)}?recursive=1`);
-  if (!tree || !Array.isArray(tree.tree)) throw new Error('GitHub returned an invalid file tree.');
-  if (tree.truncated) throw new Error('This repository tree is too large for a complete sync. GitHub truncated the tree response.');
-  return tree.tree;
-}
-
-async function fetchGithubBlob(repo, sha) {
-  const encodedRepo = githubRepoPath(repo);
-  const blob = await githubApi(`/repos/${encodedRepo}/git/blobs/${encodeURIComponent(sha)}`);
-  if (!blob || blob.encoding !== 'base64' || typeof blob.content !== 'string') {
-    throw new Error(`GitHub returned an unsupported blob (${sha}).`);
-  }
-  return base64ToBytes(blob.content.replace(/\s/g, ''));
-}
-
-async function withGithubBusy(action) {
-  if (githubBusy) return;
-  setGithubBusy(true);
-  try {
-    await action();
-  } catch (error) {
-    console.error('GitHub sync failed', error);
-    setGithubOutput(error.message || String(error));
-    showToast(error.message || 'GitHub sync failed');
-  } finally {
-    setGithubBusy(false);
-    scheduleGithubStatus();
-  }
-}
-
-async function githubPull() {
-  syncGithubControlsToProject();
-  const proj = getActiveProject();
-  const config = getGitConfig(proj);
-  const repo = config.repo;
-  const branch = config.branch;
-  githubRepoPath(repo);
-  if (!branch) throw new Error('Enter a branch name.');
-
-  const { changes } = await getGitChanges(proj);
-  if (changes.length) {
-    const confirmed = await showStyledConfirm(`Pulling ${repo} (${branch}) will replace this workspace. You have ${changes.length} local change${changes.length === 1 ? '' : 's'} since the last sync. Continue?`);
-    if (!confirmed) {
-      setGithubOutput('Pull cancelled; local changes were kept.');
-      return;
-    }
-  }
-
-  const ref = await getGithubRef(repo, branch);
-  const commit = await githubApi(`/repos/${githubRepoPath(repo)}/git/commits/${encodeURIComponent(ref.object.sha)}`);
-  const tree = await getGithubTree(repo, commit.tree.sha);
-  const blobs = tree.filter(entry => entry.type === 'blob');
+  backupWorkspaceBeforeGitWrite(proj);
   const files = [];
   const assets = [];
-  const baseline = {};
-  for (let start = 0; start < blobs.length; start += 8) {
-    const group = await Promise.all(blobs.slice(start, start + 8).map(async entry => {
-      const path = validateGithubPath(entry.path);
-      const bytes = await fetchGithubBlob(repo, entry.sha);
-      return { path, sha: entry.sha, bytes };
-    }));
-    for (const item of group) {
-      baseline[item.path] = item.sha;
-      if (/\.ytea$/i.test(item.path)) {
-        files.push({
-          id: generateId('file'),
-          name: item.path,
-          content: new TextDecoder().decode(item.bytes)
-        });
-      } else {
-        assets.push({
-          id: generateId('asset'),
-          path: item.path,
-          mimeType: getZenopackMime(item.path),
-          dataBase64: bytesToBase64(item.bytes),
-          size: item.bytes.length
-        });
-      }
+  for (const entry of entries) {
+    if (/\.ytea$/i.test(entry.path)) {
+      files.push({
+        id: previousFileIds.get(entry.path) || generateId('file'),
+        name: entry.path,
+        content: new TextDecoder().decode(entry.bytes)
+      });
+    } else {
+      const previous = previousAssets.get(entry.path);
+      assets.push({
+        id: previous ? previous.id : generateId('asset'),
+        path: entry.path,
+        mimeType: getZenopackMime(entry.path),
+        dataBase64: bytesToBase64(entry.bytes),
+        size: entry.bytes.length
+      });
     }
   }
   files.sort((a, b) => a.name.localeCompare(b.name));
   assets.sort((a, b) => a.path.localeCompare(b.path));
-  const active = files.find(file => file.name === (getActiveFile() || {}).name) || files[0];
+  const oldFiles = proj.files;
+  const oldAssets = proj.assets;
+  const oldOpenTabs = proj.openTabs;
+  const oldActiveFileId = proj.activeFileId;
+  const activeName = oldFiles.find(file => file.id === proj.activeFileId)?.name;
+  const active = files.find(file => file.name === activeName) || files[0];
   proj.files = files;
   proj.assets = assets;
   proj.openTabs = files.map(file => ({ type: 'file', id: file.id }));
   proj.activeFileId = active ? active.id : null;
-  setGithubBaseline(proj, config, baseline);
+  try {
+    saveProjects({ throwOnError: true });
+  } catch (error) {
+    proj.files = oldFiles;
+    proj.assets = oldAssets;
+    proj.openTabs = oldOpenTabs;
+    proj.activeFileId = oldActiveFileId;
+    throw error;
+  }
   selectedAssetId = null;
-  saveProjects();
   if (active) openCodeFile(active.id, { addTab: false });
   else renderWorkspaceUI();
   compileProject(false);
-  setGithubOutput(`Pulled ${files.length} source file${files.length === 1 ? '' : 's'} and ${assets.length} asset${assets.length === 1 ? '' : 's'} from ${repo}@${branch}.`);
-  showToast(`Loaded ${files.length + assets.length} files from GitHub`);
 }
 
-async function githubPush(message) {
-  syncGithubControlsToProject();
-  const proj = getActiveProject();
-  const config = getGitConfig(proj);
-  const repo = config.repo;
-  const branch = config.branch;
-  githubRepoPath(repo);
-  if (!branch) throw new Error('Enter a branch name.');
-  if (!String(message || '').trim()) throw new Error('Enter a commit message.');
+function getStoredGitToken() {
+  const value = localStorage.getItem(GIT_AUTH_KEY);
+  if (!value) return '';
+  try {
+    const auth = JSON.parse(value);
+    return typeof auth.token === 'string' ? auth.token : '';
+  } catch {
+    return value;
+  }
+}
 
-  const { local, baseline } = await getGitChanges(proj);
-  const ref = await getGithubRef(repo, branch);
-  const refSha = ref.object.sha;
-  const commit = await githubApi(`/repos/${githubRepoPath(repo)}/git/commits/${encodeURIComponent(refSha)}`);
-  const remoteTree = await getGithubTree(repo, commit.tree.sha);
-  const remote = new Map(remoteTree.filter(entry => entry.type === 'blob').map(entry => [entry.path, entry.sha]));
-  const conflicts = [];
-  for (const [path, entry] of local) {
-    const remoteSha = remote.get(path);
-    const expectedSha = baseline[path];
-    if (expectedSha ? remoteSha !== expectedSha && remoteSha !== entry.sha : remoteSha && remoteSha !== entry.sha) {
-      conflicts.push(path);
+function gitAuth() {
+  const token = getStoredGitToken();
+  return token ? { username: token } : {};
+}
+
+function migrateGitToken() {
+  const legacyToken = localStorage.getItem('ytea_github_pat_v1');
+  if (!legacyToken) return;
+  if (!localStorage.getItem(GIT_AUTH_KEY)) {
+    localStorage.setItem(GIT_AUTH_KEY, JSON.stringify({ token: legacyToken }));
+  }
+  localStorage.removeItem('ytea_github_pat_v1');
+}
+
+function tokenizeCommand(input) {
+  const args = [];
+  let token = '';
+  let quote = '';
+  let escaped = false;
+  let started = false;
+  for (const char of String(input || '')) {
+    if (escaped) {
+      token += char;
+      escaped = false;
+      started = true;
+    } else if (char === '\\' && quote !== "'") {
+      escaped = true;
+    } else if (quote) {
+      if (char === quote) quote = '';
+      else token += char;
+      started = true;
+    } else if (char === '"' || char === "'") {
+      quote = char;
+      started = true;
+    } else if (/\s/.test(char)) {
+      if (started) args.push(token);
+      token = '';
+      started = false;
+    } else {
+      token += char;
+      started = true;
     }
   }
-  for (const path of Object.keys(baseline)) {
-    if (!local.has(path) && remote.get(path) !== baseline[path]) conflicts.push(path);
+  if (escaped) token += '\\';
+  if (quote) throw new Error('Unclosed quote in command.');
+  if (started) args.push(token);
+  return args;
+}
+
+function formatGitStatus(matrix) {
+  const changed = matrix.filter(([, head, workdir, stage]) => head !== workdir || head !== stage)
+    .map(([path, head, workdir, stage]) => {
+      if (head === 0 && stage === 0 && workdir > 0) return `?? ${path}`;
+      const staged = head === stage ? ' ' : head === 0 ? 'A' : stage === 0 ? 'D' : 'M';
+      const unstaged = stage === workdir ? ' ' : workdir === 0 ? 'D' : 'M';
+      return `${staged}${unstaged} ${path}`;
+    });
+  return changed.length ? `Changes:\n${changed.join('\n')}` : 'Working tree clean.';
+}
+
+function renderSimpleDiff(path, oldBytes, newBytes) {
+  const hasOld = oldBytes !== null;
+  const hasNew = newBytes !== null;
+  const oldText = new TextDecoder('utf-8', { fatal: false }).decode(oldBytes || new Uint8Array());
+  const newText = new TextDecoder('utf-8', { fatal: false }).decode(newBytes || new Uint8Array());
+  if (oldText.includes('\u0000') || newText.includes('\u0000')) return `Binary files a/${path} and b/${path} differ`;
+  const oldLines = oldBytes === null || !oldText ? [] : oldText.split('\n');
+  const newLines = newBytes === null || !newText ? [] : newText.split('\n');
+  let prefix = 0;
+  while (prefix < oldLines.length && prefix < newLines.length && oldLines[prefix] === newLines[prefix]) prefix++;
+  let suffix = 0;
+  while (suffix < oldLines.length - prefix && suffix < newLines.length - prefix &&
+         oldLines[oldLines.length - 1 - suffix] === newLines[newLines.length - 1 - suffix]) suffix++;
+  if (prefix === oldLines.length && prefix === newLines.length) return '';
+  const removed = oldLines.slice(prefix, oldLines.length - suffix);
+  const added = newLines.slice(prefix, newLines.length - suffix);
+  return [
+    `diff --git a/${path} b/${path}`,
+    `--- ${hasOld ? `a/${path}` : '/dev/null'}`,
+    `+++ ${hasNew ? `b/${path}` : '/dev/null'}`,
+    `@@ -${prefix + 1},${removed.length} +${prefix + 1},${added.length} @@`,
+    ...removed.map(line => `-${line}`),
+    ...added.map(line => `+${line}`)
+  ].join('\n');
+}
+
+async function gitDiff({ git, fs, dir }) {
+  const changes = await git.walk({
+    fs,
+    dir,
+    trees: [git.STAGE(), git.WORKDIR()],
+    map: async (filepath, [stage, workdir]) => {
+      if (filepath === '.' || filepath.split('/').some(part => part.toLowerCase() === '.git') ||
+          (!stage && !workdir)) return;
+      const [stageType, workdirType] = await Promise.all([
+        stage ? stage.type() : null,
+        workdir ? workdir.type() : null
+      ]);
+      if ((stageType && stageType !== 'blob') || (workdirType && workdirType !== 'blob')) return;
+      const [stageOid, workdirOid] = await Promise.all([
+        stage ? stage.oid() : null,
+        workdir ? workdir.oid() : null
+      ]);
+      if (stageOid === workdirOid) return;
+      const path = normalizeGitPath(filepath);
+      const oldBytes = stageOid ? (await git.readBlob({ fs, dir, oid: stageOid })).blob : null;
+      const newBytes = workdir ? await workdir.content() : null;
+      return renderSimpleDiff(path, oldBytes, newBytes);
+    }
+  });
+  return changes.filter(Boolean).join('\n\n') || 'No unstaged changes.';
+}
+
+async function copyGitTree(fs, source, destination) {
+  await makeGitDirectory(fs, destination);
+  for (const name of await fs.readdir(source)) {
+    const from = `${source}/${name}`;
+    const to = `${destination}/${name}`;
+    const stat = await fs.stat(from);
+    if (stat.isDirectory()) {
+      await copyGitTree(fs, from, to);
+    } else {
+      await makeGitDirectory(fs, destination);
+      await fs.writeFile(to, new Uint8Array(await fs.readFile(from)));
+    }
   }
-  if (conflicts.length) {
-    throw new Error(`Remote files changed since the last sync (${conflicts.slice(0, 5).join(', ')}${conflicts.length > 5 ? ', …' : ''}). Pull first to review those changes.`);
+}
+
+async function runGitOperation(args) {
+  if (args[0] !== 'git') throw new Error('Commands must start with "git".');
+  const [subcommand, ...argv] = args.slice(1);
+  if (!subcommand) throw new Error('Usage: git <command>.');
+  const context = await getGitContext();
+  const { git, http, fs, dir, proj } = context;
+
+  if (subcommand === 'init') {
+    if (argv.length) throw new Error('Usage: git init');
+    await syncWorkspaceToGit(context);
+    await git.init({ fs, dir, defaultBranch: 'main' });
+    return `Initialized empty Git repository in IndexedDB for ${proj.name}.`;
   }
 
-  const treeEntries = [];
-  const nextBaseline = {};
-  const pendingBlobs = [];
-  for (const [path, entry] of local) {
-    nextBaseline[path] = entry.sha;
-    if (remote.get(path) !== entry.sha) pendingBlobs.push(entry);
+  if (subcommand === 'clone') {
+    if (argv.length !== 1) throw new Error('Usage: git clone <url>');
+    await syncWorkspaceToGit(context);
+    const tempDir = `/clone-${encodeURIComponent(proj.id)}-${Date.now()}`;
+    await git.clone({
+      fs, http, dir: tempDir, url: argv[0],
+      corsProxy: GIT_CORS_PROXY,
+      onAuth: gitAuth
+    });
+    await removeGitPath(fs, dir);
+    await copyGitTree(fs, tempDir, dir);
+    await removeGitPath(fs, tempDir);
+    await syncGitToWorkspace(context);
+    return `Cloned ${argv[0]} into workspace ${proj.name}.`;
   }
-  for (let start = 0; start < pendingBlobs.length; start += 8) {
-    const group = await Promise.all(pendingBlobs.slice(start, start + 8).map(async entry => {
-      const blob = await githubApi(`/repos/${githubRepoPath(repo)}/git/blobs`, {
-        method: 'POST',
-        body: JSON.stringify({ content: bytesToBase64(entry.bytes), encoding: 'base64' })
+
+  if (subcommand === 'config') {
+    if (argv.length === 2 && argv[0] === '--unset' && argv[1] === 'github.token') {
+      localStorage.removeItem(GIT_AUTH_KEY);
+      return 'Cleared GitHub token.';
+    }
+    if (argv[0] === '--unset') throw new Error('Only "git config --unset github.token" is supported.');
+    if (argv.length !== 2) throw new Error('Usage: git config user.name "<name>", user.email "<email>", or github.token <PAT>');
+    const [key, value] = argv;
+    if (!value) throw new Error(`Usage: git config ${key} <value>`);
+    if (key === 'github.token') {
+      localStorage.setItem(GIT_AUTH_KEY, JSON.stringify({ token: value }));
+      return 'Saved GitHub token separately from workspace and Git storage.';
+    }
+    if (key !== 'user.name' && key !== 'user.email') throw new Error(`Unsupported Git config key: ${key}`);
+    await git.setConfig({ fs, dir, path: key, value });
+    return `Set ${key}.`;
+  }
+
+  await syncWorkspaceToGit(context);
+
+  if (subcommand === 'status') {
+    if (argv.length) throw new Error('Usage: git status');
+    return formatGitStatus(await git.statusMatrix({ fs, dir }));
+  }
+  if (subcommand === 'add') {
+    if (argv.length !== 1) throw new Error('Usage: git add <file|.>');
+    const target = argv[0] === '.' ? '.' : normalizeGitPath(argv[0]);
+    const matrix = await git.statusMatrix({ fs, dir });
+    const selected = matrix.filter(([path]) => target === '.' || path === target || path.startsWith(`${target}/`));
+    if (!selected.length) throw new Error(`No matching files to add: ${target}`);
+    for (const [path, head, workdir, stage] of selected) {
+      if (!workdir && (head || stage)) await git.remove({ fs, dir, filepath: path });
+      else if (workdir) await git.add({ fs, dir, filepath: path });
+    }
+    return `Staged ${selected.length} path${selected.length === 1 ? '' : 's'}.`;
+  }
+  if (subcommand === 'commit') {
+    if (argv.length !== 2 || argv[0] !== '-m' || !argv[1].trim()) throw new Error('Usage: git commit -m "<message>"');
+    const name = await git.getConfig({ fs, dir, path: 'user.name' });
+    const email = await git.getConfig({ fs, dir, path: 'user.email' });
+    if (!name || !email) throw new Error('Set user.name and user.email with git config before committing.');
+    const oid = await git.commit({ fs, dir, message: argv[1], author: { name, email } });
+    return `[${(await git.currentBranch({ fs, dir })) || 'HEAD'} ${oid.slice(0, 7)}] ${argv[1].split('\n')[0]}`;
+  }
+  if (subcommand === 'log') {
+    if (argv.length) throw new Error('Usage: git log');
+    const commits = await git.log({ fs, dir, depth: 20 });
+    return commits.map(({ oid, commit }) =>
+      `${oid.slice(0, 7)} ${commit.author.name} · ${new Date(commit.author.timestamp * 1000).toLocaleString()} · ${commit.message.split('\n')[0]}`
+    ).join('\n') || 'No commits yet.';
+  }
+  if (subcommand === 'branch') {
+    if (!argv.length) {
+      const current = await git.currentBranch({ fs, dir });
+      const branches = await git.listBranches({ fs, dir });
+      return branches.map(name => `${name === current ? '* ' : '  '}${name}`).join('\n') || 'No branches.';
+    }
+    if (argv.length === 1 && argv[0] !== '-d') {
+      await git.branch({ fs, dir, ref: argv[0] });
+      return `Created branch ${argv[0]}.`;
+    }
+    if (argv.length === 2 && argv[0] === '-d') {
+      await git.deleteBranch({ fs, dir, ref: argv[1] });
+      return `Deleted branch ${argv[1]}.`;
+    }
+    throw new Error('Usage: git branch [name] | git branch -d <name>');
+  }
+  if (subcommand === 'checkout') {
+    const create = argv[0] === '-b';
+    const branch = create ? argv[1] : argv[0];
+    if (!branch || argv.length !== (create ? 2 : 1)) throw new Error('Usage: git checkout [-b] <branch>');
+    if (create) await git.branch({ fs, dir, ref: branch });
+    await git.checkout({ fs, dir, ref: branch });
+    await syncGitToWorkspace(context);
+    return `Switched to ${create ? 'new ' : ''}branch '${branch}'.`;
+  }
+  if (subcommand === 'diff') {
+    if (argv.length) throw new Error('Usage: git diff');
+    return gitDiff(context);
+  }
+  if (subcommand === 'reset') {
+    if (argv.length !== 1 || argv[0] !== '--hard') throw new Error('Usage: git reset --hard');
+    const current = await git.currentBranch({ fs, dir });
+    if (!current) throw new Error('Cannot reset --hard without a current branch.');
+    await git.checkout({ fs, dir, ref: current, force: true });
+    await syncGitToWorkspace(context);
+    return `Reset workspace to ${current}.`;
+  }
+  if (subcommand === 'remote') {
+    if (argv.length === 1 && argv[0] === '-v') {
+      const remotes = await git.listRemotes({ fs, dir });
+      return remotes.map(({ remote, url }) =>
+        `${remote}\t${url} (fetch)\n${remote}\t${url} (push)`
+      ).join('\n') || 'No remotes configured.';
+    }
+    if (argv.length === 3 && argv[0] === 'add') {
+      await git.addRemote({ fs, dir, remote: argv[1], url: argv[2] });
+      return `Added remote ${argv[1]} ${argv[2]}.`;
+    }
+    throw new Error('Usage: git remote add <name> <url> | git remote -v');
+  }
+  if (subcommand === 'push' || subcommand === 'pull') {
+    if (argv.length > 2) throw new Error(`Usage: git ${subcommand} [remote] [branch]`);
+    const remote = argv[0] || 'origin';
+    const ref = argv[1] || await git.currentBranch({ fs, dir });
+    if (!ref) throw new Error(`Cannot ${subcommand} without a current branch.`);
+    const remoteOptions = { fs, http, dir, remote, ref, corsProxy: GIT_CORS_PROXY, onAuth: gitAuth };
+    if (subcommand === 'pull') {
+      const name = await git.getConfig({ fs, dir, path: 'user.name' });
+      const email = await git.getConfig({ fs, dir, path: 'user.email' });
+      await git.pull({
+        ...remoteOptions,
+        singleBranch: true,
+        author: { name: name || 'ytea user', email: email || 'user@ytea.local' }
       });
-      return { path: entry.path, mode: '100644', type: 'blob', sha: blob.sha };
-    }));
-    treeEntries.push(...group);
-  }
-  for (const path of Object.keys(baseline)) {
-    if (!local.has(path) && remote.has(path)) {
-      treeEntries.push({ path, mode: '100644', type: 'blob', sha: null });
+      await syncGitToWorkspace(context);
+    } else {
+      await git.push(remoteOptions);
     }
+    return `${subcommand === 'pull' ? 'Pulled' : 'Pushed'} ${remote}/${ref}.`;
   }
-
-  if (!treeEntries.length) {
-    setGithubBaseline(proj, config, nextBaseline);
-    saveProjects();
-    setGithubOutput(`Already up to date with ${repo}@${branch}; no commit created.`);
-    showToast('GitHub is already up to date');
-    return;
-  }
-
-  const rootTree = await githubApi(`/repos/${githubRepoPath(repo)}/git/trees`, {
-    method: 'POST',
-    body: JSON.stringify({ base_tree: commit.tree.sha, tree: treeEntries })
-  });
-  const newCommit = await githubApi(`/repos/${githubRepoPath(repo)}/git/commits`, {
-    method: 'POST',
-    body: JSON.stringify({ message: String(message).trim(), tree: rootTree.sha, parents: [refSha] })
-  });
-  await githubApi(`/repos/${githubRepoPath(repo)}/git/refs/heads/${encodeURIComponent(branch)}`, {
-    method: 'PATCH',
-    body: JSON.stringify({ sha: newCommit.sha, force: false })
-  });
-  setGithubBaseline(proj, config, nextBaseline);
-  saveProjects();
-  setGithubOutput(`Pushed ${treeEntries.length} path change${treeEntries.length === 1 ? '' : 's'} to ${repo}@${branch} in commit ${newCommit.sha.slice(0, 7)}.`);
-  showToast(`Saved to GitHub (${newCommit.sha.slice(0, 7)})`);
+  throw new Error(`Unknown Git command: ${subcommand}`);
 }
 
-async function githubCreateRepo() {
-  const name = document.getElementById('githubNewRepo').value.trim();
-  if (!/^[A-Za-z0-9_.-]+$/.test(name)) throw new Error('Enter a repository name using letters, numbers, dots, underscores, or hyphens.');
-  const repo = await githubApi('/user/repos', {
-    method: 'POST',
-    body: JSON.stringify({ name, private: true, auto_init: true })
-  });
-  const fullName = repo.full_name;
-  document.getElementById('githubRepoInput').value = fullName;
-  document.getElementById('githubBranchInput').value = repo.default_branch || 'main';
-  getGitConfig().repo = fullName;
-  getGitConfig().branch = repo.default_branch || 'main';
-  saveProjects();
-  await githubListRepos();
-  document.getElementById('githubRepoSelect').value = fullName;
-  setGithubOutput(`Created private repository ${fullName}.`);
-  showToast(`Created ${fullName}`);
+function appendGitConsole(level, text) {
+  const output = document.getElementById('gitConsoleOutput');
+  if (!output) return;
+  output.querySelector('.run-console-empty')?.remove();
+  const entry = document.createElement('div');
+  entry.className = `run-console-entry run-console-${level}`;
+  const label = document.createElement('span');
+  label.className = 'run-console-level';
+  label.textContent = level === 'error' ? 'stderr' : 'stdout';
+  const message = document.createElement('span');
+  message.textContent = String(text);
+  entry.append(label, message);
+  output.appendChild(entry);
+  while (output.children.length > 500) output.firstElementChild.remove();
+  output.scrollTop = output.scrollHeight;
 }
 
-async function runGithubCommand(rawCommand) {
-  const command = String(rawCommand || '').trim().split(/\s+/)[0];
+async function runGitConsoleCommand(rawCommand) {
+  const command = String(rawCommand || '').trim();
   if (!command) return;
-  const remainder = String(rawCommand).trim().slice(command.length).trim();
-  if (command === 'status' || command === 'diff') {
-    const { changes } = await getGitChanges();
-    const text = changes.length
-      ? changes.map(change => `${change.type.padEnd(8)} ${change.path}`).join('\n')
-      : 'Working tree clean.';
-    setGithubOutput(text);
-    renderGithubDiff(changes);
-  } else if (command === 'branch') {
-    const repoPath = githubRepoPath(getGitConfig().repo);
-    const branches = [];
-    for (let page = 1; ; page++) {
-      const batch = await githubApi(`/repos/${repoPath}/branches?per_page=100&page=${page}`);
-      if (!Array.isArray(batch)) throw new Error('GitHub returned an invalid branch list.');
-      branches.push(...batch);
-      if (batch.length < 100) break;
-    }
-    const active = getGitConfig().branch;
-    setGithubOutput(branches.map(item => `${item.name === active ? '* ' : '  '}${item.name}`).join('\n') || 'No branches found.');
-  } else if (command === 'checkout') {
-    if (!remainder) throw new Error('Usage: checkout <branch>');
-    const repo = getGitConfig().repo;
-    const ref = await getGithubRef(repo, remainder);
-    getGitConfig().branch = remainder;
-    document.getElementById('githubBranchInput').value = remainder;
-    const branchSelect = document.getElementById('githubBranchSelect');
-    if (!Array.from(branchSelect.options).some(option => option.value === remainder)) {
-      branchSelect.add(new Option(remainder, remainder));
-    }
-    branchSelect.value = remainder;
-    saveProjects();
-    setGithubOutput(`Checked out ${repo}@${remainder} (${ref.object.sha.slice(0, 7)}). Pull to load its files.`);
-  } else if (command === 'pull') {
-    await githubPull();
-  } else if (command === 'push') {
-    if (!remainder) throw new Error('Usage: push <commit message>');
-    await githubPush(remainder);
-  } else {
-    throw new Error('Unknown command. Use pull, push <message>, status, diff, branch, or checkout <branch>.');
+  const displayCommand = command.replace(/^(git\s+config\s+github\.token\s+).+$/i, '$1<redacted>');
+  appendGitConsole('info', `$ ${displayCommand}`);
+  try {
+    const output = await runGitOperation(tokenizeCommand(command));
+    if (output) appendGitConsole('info', output);
+  } catch (error) {
+    console.error('Git command failed', error);
+    appendGitConsole('error', error.message || String(error));
   }
 }
 
@@ -2572,6 +2696,8 @@ function clearRunConsole() {
   const output = document.getElementById('runConsoleOutput');
   if (!output) return;
   output.innerHTML = '<div class="run-console-empty">Run the project to see console output.</div>';
+  const gitOutput = document.getElementById('gitConsoleOutput');
+  if (gitOutput) gitOutput.innerHTML = '<div class="run-console-empty">Enter a command such as git status.</div>';
 }
 
 function appendRunConsoleMessage(level, text) {
@@ -3110,100 +3236,12 @@ document.getElementById('btnExport').addEventListener('click', () => {
   }
 });
 
-function openGithubModal() {
-  const modal = document.getElementById('githubModal');
-  const config = getGitConfig();
-  document.getElementById('githubRepoInput').value = config.repo;
-  document.getElementById('githubBranchInput').value = config.branch;
-  document.getElementById('githubToken').value = '';
-  const hasToken = Boolean(localStorage.getItem(GITHUB_TOKEN_KEY));
-  document.getElementById('githubTokenStatus').textContent = hasToken
-    ? 'Token saved in this browser. Clear / Logout before leaving a shared computer.'
-    : 'No token saved. Use a token with repository contents read/write access (classic PAT: repo scope). Anyone using this browser profile can access a saved token.';
-  modal.hidden = false;
-  refreshGithubStatus();
-  if (hasToken) {
-    withGithubBusy(async () => {
-      await githubListRepos();
-      if (config.repo) await githubListBranches();
-    });
-  }
-}
-
-function closeGithubModal() {
-  document.getElementById('githubModal').hidden = true;
-}
-
-document.getElementById('btnGitHubSync').addEventListener('click', openGithubModal);
-document.getElementById('githubClose').addEventListener('click', closeGithubModal);
-document.getElementById('githubModal').addEventListener('click', event => {
-  if (event.target.id === 'githubModal') closeGithubModal();
-});
-document.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && !document.getElementById('githubModal').hidden) closeGithubModal();
-});
-document.getElementById('githubSaveToken').addEventListener('click', () => {
-  const tokenInput = document.getElementById('githubToken');
-  const token = tokenInput.value.trim();
-  if (!token) {
-    showToast('Paste a GitHub token first');
-    return;
-  }
-  localStorage.setItem(GITHUB_TOKEN_KEY, token);
-  tokenInput.value = '';
-  document.getElementById('githubTokenStatus').textContent = 'Token saved in this browser. Clear / Logout before leaving a shared computer.';
-  withGithubBusy(async () => {
-    const user = await githubApi('/user');
-    await githubListRepos();
-    showToast(`Connected as ${user.login}`);
-  });
-});
-document.getElementById('githubClearToken').addEventListener('click', () => {
-  localStorage.removeItem(GITHUB_TOKEN_KEY);
-  document.getElementById('githubToken').value = '';
-  document.getElementById('githubTokenStatus').textContent = 'Token cleared from this browser.';
-  document.getElementById('githubRepoSelect').replaceChildren(new Option('Fetch repositories or enter one below', ''));
-  document.getElementById('githubBranchSelect').replaceChildren(new Option('Fetch branches or enter one below', ''));
-  showToast('GitHub token cleared');
-});
-document.getElementById('githubFetchRepos').addEventListener('click', () => {
-  withGithubBusy(() => githubListRepos());
-});
-document.getElementById('githubRepoSelect').addEventListener('change', () => {
-  const repo = document.getElementById('githubRepoSelect').value;
-  document.getElementById('githubRepoInput').value = repo;
-  syncGithubControlsToProject();
-  if (repo) withGithubBusy(() => githubListBranches());
-});
-document.getElementById('githubRepoInput').addEventListener('change', () => {
-  syncGithubControlsToProject();
-});
-document.getElementById('githubFetchBranches').addEventListener('click', () => {
-  withGithubBusy(() => githubListBranches());
-});
-document.getElementById('githubBranchSelect').addEventListener('change', () => {
-  document.getElementById('githubBranchInput').value = document.getElementById('githubBranchSelect').value;
-  syncGithubControlsToProject();
-});
-document.getElementById('githubBranchInput').addEventListener('change', syncGithubControlsToProject);
-document.getElementById('githubCreateRepo').addEventListener('click', () => {
-  withGithubBusy(() => githubCreateRepo());
-});
-document.getElementById('githubPull').addEventListener('click', () => {
-  withGithubBusy(() => githubPull());
-});
-document.getElementById('githubPush').addEventListener('click', async () => {
-  const message = await showStyledPrompt('Commit message:', 'Update project');
-  if (message === null) return;
-  withGithubBusy(() => githubPush(message));
-});
-document.getElementById('githubCommandForm').addEventListener('submit', event => {
+document.getElementById('gitCommandForm').addEventListener('submit', event => {
   event.preventDefault();
-  const input = document.getElementById('githubCommandInput');
-  const command = input.value.trim();
-  if (!command) return;
+  const input = document.getElementById('gitCommandInput');
+  const command = input.value;
   input.value = '';
-  withGithubBusy(() => runGithubCommand(command));
+  gitCommandQueue = gitCommandQueue.then(() => runGitConsoleCommand(command));
 });
 
 function showToast(msg) {
@@ -3214,6 +3252,7 @@ function showToast(msg) {
   t._timer = setTimeout(() => t.classList.remove('visible'), 2200);
 }
 
+migrateGitToken();
 loadProjects();
 applyFallbackCatalogs();
 openCodeFile(getActiveProject().activeFileId);

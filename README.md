@@ -141,11 +141,24 @@ ytea/
 
 Workspaces and files are stored in the browser (`localStorage`). Export writes a standalone HTML file.
 
-### GitHub sync
+### Git CLI
 
-Use **GitHub** in the title bar to connect a repository with a personal access token that can read and write its contents (a classic PAT needs the `repo` scope). ytea stores the token in this browser's `localStorage`, where anyone using the same browser profile can access it; on a shared computer, select **Clear / Logout** before leaving. The browser sends requests directly to `api.github.com`—no proxy is used.
+Open **Console** and enter commands at the prompt. Git is implemented in-browser with `isomorphic-git`; each workspace's working tree and `.git` directory live separately in IndexedDB through LightningFS. Source files and assets are synchronized with the workspace, while Git metadata never enters `ytea_pure_workspaces_v4`.
 
-Select or enter an `owner/repo` and branch, then use **Load from GitHub** to replace the current workspace or **Save to GitHub** to push the workspace as one Git commit. Pull warns when local files differ from the last sync. GitHub sync includes `.ytea` source files and foldered/binary assets. The command console also supports `pull`, `push <message>`, `status`, `diff`, `branch`, and `checkout <branch>`.
+```text
+git init
+git config user.name "Your Name"
+git config user.email "you@example.com"
+git config github.token <PAT>
+git remote add origin https://github.com/owner/repo.git
+git add .
+git commit -m "Initial commit"
+git push origin main
+```
+
+Supported commands: `git init`, `git clone <url>`, `git status`, `git add <file|.>`, `git commit -m "<message>"`, `git log`, `git branch [name]`, `git branch -d <name>`, `git checkout <branch>`, `git checkout -b <branch>`, `git diff`, `git reset --hard`, `git remote add <name> <url>`, `git remote -v`, `git push [remote] [branch]`, `git pull [remote] [branch]`, and the config commands above. Clear the stored PAT with `git config --unset github.token`.
+
+The PAT is stored in browser `localStorage` under `ytea_git_auth`, separate from workspace data; anyone with access to this browser profile can read it. Before a Git operation replaces workspace contents, ytea saves a timestamped recovery snapshot under `ytea_pure_workspaces_v4_backup`. Remote HTTP requests use the isomorphic-git CORS proxy.
 
 ---
 
