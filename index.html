@@ -43,6 +43,9 @@
         <button id="btnUploadProject" class="tb-icon-btn" title="Upload project ZIP" aria-label="Upload project ZIP">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M17 8l-5-5-5 5"/><path d="M12 3v12"/></svg>
         </button>
+        <button id="btnGitHubSync" class="tb-btn" type="button" title="Connect and sync with GitHub">
+          <span>GitHub</span>
+        </button>
       </div>
 
       <div class="titlebar-center">
@@ -177,6 +180,7 @@
         <span id="statusMode" class="status-item">#UI// look</span>
         <span id="statusCompile" class="status-item">Ready</span>
         <span id="statusSave" class="status-item">Saved</span>
+        <span id="statusGit" class="status-item">GitHub: not connected</span>
       </div>
       <div class="status-right">
         <span id="statusCursor" class="status-item">Ln 1, Col 1</span>
@@ -187,6 +191,76 @@
   </div>
 
   <div id="toast" class="toast" role="status"></div>
+  <div id="githubModal" class="github-overlay" hidden>
+    <section class="github-modal" role="dialog" aria-modal="true" aria-labelledby="githubModalTitle">
+      <header class="github-modal-header">
+        <div>
+          <h2 id="githubModalTitle">GitHub Sync</h2>
+          <p>Direct GitHub REST API · your token stays in this browser</p>
+        </div>
+        <button id="githubClose" class="github-close" type="button" aria-label="Close GitHub Sync">×</button>
+      </header>
+      <div class="github-modal-body">
+        <label class="github-label" for="githubToken">Personal access token</label>
+        <div class="github-token-row">
+          <input id="githubToken" type="password" autocomplete="off" placeholder="Paste a GitHub PAT (repo access)" />
+          <button id="githubSaveToken" class="github-button" type="button">Save token</button>
+          <button id="githubClearToken" class="github-button danger" type="button">Clear / Logout</button>
+        </div>
+        <p id="githubTokenStatus" class="github-help">No token saved. Use a token with repository contents read/write access (classic PAT: repo scope). Anyone using this browser profile can access a saved token.</p>
+
+        <div class="github-grid">
+          <div class="github-field">
+            <label class="github-label" for="githubRepoSelect">Your repositories</label>
+            <select id="githubRepoSelect" aria-label="Your repositories">
+              <option value="">Fetch repositories or enter one below</option>
+            </select>
+          </div>
+          <button id="githubFetchRepos" class="github-button github-fetch-button" type="button">Fetch repos</button>
+          <div class="github-field">
+            <label class="github-label" for="githubRepoInput">Repository (owner/repo)</label>
+            <input id="githubRepoInput" type="text" autocomplete="off" placeholder="octocat/hello-world" />
+          </div>
+          <div class="github-field">
+            <label class="github-label" for="githubBranchSelect">Branches</label>
+            <select id="githubBranchSelect" aria-label="Repository branches">
+              <option value="">Fetch branches or enter one below</option>
+            </select>
+          </div>
+          <button id="githubFetchBranches" class="github-button github-fetch-button" type="button">Fetch branches</button>
+          <div class="github-field">
+            <label class="github-label" for="githubBranchInput">Branch</label>
+            <input id="githubBranchInput" type="text" autocomplete="off" placeholder="main" />
+          </div>
+        </div>
+
+        <div class="github-create-row">
+          <label class="github-label" for="githubNewRepo">Create a private repository</label>
+          <div>
+            <input id="githubNewRepo" type="text" autocomplete="off" placeholder="new-project" />
+            <button id="githubCreateRepo" class="github-button" type="button">Create repo</button>
+          </div>
+        </div>
+
+        <div class="github-actions">
+          <button id="githubPull" class="github-button" type="button">Load from GitHub</button>
+          <button id="githubPush" class="github-button primary" type="button">Save to GitHub</button>
+          <span id="githubStatus" class="github-status">Not synced</span>
+        </div>
+        <div id="githubDiff" class="github-diff" aria-live="polite">Connect a repository to see local changes.</div>
+
+        <details class="github-console">
+          <summary>Command console</summary>
+          <p>Commands: <code>pull</code>, <code>push &lt;message&gt;</code>, <code>status</code>, <code>diff</code>, <code>branch</code>, <code>checkout &lt;branch&gt;</code></p>
+          <form id="githubCommandForm">
+            <input id="githubCommandInput" type="text" autocomplete="off" placeholder="status" aria-label="GitHub command" />
+            <button class="github-button" type="submit">Run</button>
+          </form>
+          <pre id="githubCommandOutput" role="log" aria-live="polite"></pre>
+        </details>
+      </div>
+    </section>
+  </div>
   <input type="file" id="assetFileInput" multiple hidden />
   <input type="file" id="assetFolderInput" webkitdirectory directory multiple hidden />
   <input type="file" id="projectZipInput" accept=".zip,application/zip" hidden />

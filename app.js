@@ -1,6 +1,8 @@
 const STORAGE_KEY = 'ytea_pure_workspaces_v4';
 const ACTIVE_PROJECT_KEY = 'ytea_pure_active_ws_v4';
 const CATALOG_CACHE_KEY = 'ytea_official_catalog_v1';
+const GITHUB_TOKEN_KEY = 'ytea_github_pat_v1';
+const GITHUB_API_ROOT = 'https://api.github.com';
 
 const MDN_CSS_URL = 'https://cdn.jsdelivr.net/npm/mdn-data@2.18.0/css/properties.json';
 const HTML_TAGS_URL = 'https://cdn.jsdelivr.net/npm/html-tags@3.3.1/html-tags.json';
@@ -270,6 +272,8 @@ let acItems = [];
 let acSelectedIndex = 0;
 let acTokenStart = 0;
 let acDebounceTimer = null;
+let githubStatusTimer = null;
+let githubBusy = false;
 
 let UI_TAG_SUGGESTIONS = [];
 let CSS_MODIFIER_SUGGESTIONS = [];
@@ -666,6 +670,7 @@ function saveProjects() {
     if (statusSave) statusSave.textContent = 'Save failed';
     showToast('Could not save — assets may be too large for browser storage');
   }
+  scheduleGithubStatus();
 }
 
 function getActiveProject() {
@@ -707,6 +712,480 @@ function base64ToBytes(b64) {
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
   return bytes;
+}
+
+function getGitConfig(proj = getActiveProject()) {
+  if (!proj.githubConfig || typeof proj.githubConfig !== 'object') {
+    proj.githubConfig = { repo: '', branch: 'main' };
+  }
+  if (typeof proj.githubConfig.repo !== 'string') proj.githubConfig.repo = '';
+  if (typeof proj.githubConfig.branch !== 'string' || !proj.githubConfig.branch) proj.githubConfig.branch = 'main';
+  if (!proj.githubSyncBaselines || typeof proj.githubSyncBaselines !== 'object') proj.githubSyncBaselines = {};
+  return proj.githubConfig;
+}
+
+function getGithubBaseline(proj, config = getGitConfig(proj)) {
+  const key = `${config.repo}@${config.branch}`;
+  const baselines = proj.githubSyncBaselines || {};
+  return baselines[key] && typeof baselines[key] === 'object' ? baselines[key] : {};
+}
+
+function setGithubBaseline(proj, config, baseline) {
+  if (!proj.githubSyncBaselines || typeof proj.githubSyncBaselines !== 'object') proj.githubSyncBaselines = {};
+  proj.githubSyncBaselines[`${config.repo}@${config.branch}`] = baseline;
+}
+
+function githubRepoPath(repo) {
+  const parts = String(repo || '').trim().split('/');
+  if (parts.length !== 2 || !parts[0] || !parts[1] || parts.some(part => !/^[A-Za-z0-9_.-]+$/.test(part))) {
+    throw new Error('Enter a repository as owner/repo.');
+  }
+  return parts.map(encodeURIComponent).join('/');
+}
+
+function validateGithubPath(path) {
+  const normalized = String(path || '').replace(/\\/g, '/').replace(/^\/+/, '');
+  if (!normalized || normalized.split('/').some(part => !part || part === '.' || part === '..') || /[\u0000-\u001f]/.test(normalized)) {
+    throw new Error(`Invalid repository file path: ${path}`);
+  }
+  return normalized;
+}
+
+async function githubApi(path, options = {}) {
+  const token = localStorage.getItem(GITHUB_TOKEN_KEY);
+  if (!token) throw new Error('Save a GitHub personal access token first.');
+  const response = await fetch(`${GITHUB_API_ROOT}${path}`, {
+    ...options,
+    headers: {
+      Accept: 'application/vnd.github+json',
+      Authorization: `Bearer ${token}`,
+      'X-GitHub-Api-Version': '2022-11-28',
+      ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(options.headers || {})
+    }
+  });
+  const text = await response.text();
+  let data = null;
+  if (text) {
+    try { data = JSON.parse(text); } catch { data = text; }
+  }
+  if (!response.ok) {
+    const message = data && typeof data === 'object' && data.message ? data.message : `${response.status} ${response.statusText}`;
+    throw new Error(`GitHub API: ${message}`);
+  }
+  return data;
+}
+
+async function gitBlobSha(bytes) {
+  if (!window.crypto || !window.crypto.subtle) throw new Error('This browser does not support secure file hashing. Open ytea in a modern browser.');
+  const header = new TextEncoder().encode(`blob ${bytes.length}\0`);
+  const content = new Uint8Array(header.length + bytes.length);
+  content.set(header);
+  content.set(bytes, header.length);
+  const digest = new Uint8Array(await window.crypto.subtle.digest('SHA-1', content));
+  return Array.from(digest, value => value.toString(16).padStart(2, '0')).join('');
+}
+
+async function getLocalGitEntries(proj) {
+  const entries = new Map();
+  for (const file of proj.files || []) {
+    const path = validateGithubPath(file.name);
+    if (entries.has(path)) throw new Error(`Duplicate project path: ${path}`);
+    const bytes = new TextEncoder().encode(file.content || '');
+    entries.set(path, { path, bytes, sha: await gitBlobSha(bytes) });
+  }
+  for (const asset of proj.assets || []) {
+    const path = validateGithubPath(normalizeAssetPath(asset.path));
+    if (entries.has(path)) throw new Error(`A source file and asset share the path: ${path}`);
+    const bytes = base64ToBytes(asset.dataBase64 || '');
+    entries.set(path, { path, bytes, sha: await gitBlobSha(bytes) });
+  }
+  return entries;
+}
+
+async function getGitChanges(proj = getActiveProject()) {
+  const config = getGitConfig(proj);
+  const baseline = getGithubBaseline(proj, config);
+  const local = await getLocalGitEntries(proj);
+  const changes = [];
+  for (const [path, entry] of local) {
+    if (!Object.prototype.hasOwnProperty.call(baseline, path)) changes.push({ path, type: 'added' });
+    else if (baseline[path] !== entry.sha) changes.push({ path, type: 'modified' });
+  }
+  for (const path of Object.keys(baseline)) {
+    if (!local.has(path)) changes.push({ path, type: 'deleted' });
+  }
+  return { changes: changes.sort((a, b) => a.path.localeCompare(b.path)), local, baseline, config };
+}
+
+function renderGithubDiff(changes, target = document.getElementById('githubDiff')) {
+  if (!target) return;
+  if (!changes.length) {
+    target.textContent = 'No local changes since the last pull or push.';
+    return;
+  }
+  const counts = changes.reduce((acc, change) => {
+    acc[change.type] = (acc[change.type] || 0) + 1;
+    return acc;
+  }, {});
+  const summary = ['added', 'modified', 'deleted']
+    .filter(type => counts[type])
+    .map(type => `${counts[type]} ${type}`)
+    .join(' · ');
+  target.textContent = `${summary}\n${changes.map(change => `${change.type === 'added' ? '+' : change.type === 'deleted' ? '-' : '~'} ${change.path}`).join('\n')}`;
+}
+
+async function refreshGithubStatus() {
+  const status = document.getElementById('statusGit');
+  const statusText = document.getElementById('githubStatus');
+  const diff = document.getElementById('githubDiff');
+  const proj = getActiveProject();
+  if (!proj) return;
+  const config = getGitConfig(proj);
+  if (!config.repo) {
+    if (status) status.textContent = 'GitHub: not connected';
+    if (statusText) {
+      statusText.textContent = 'Not synced';
+      statusText.className = 'github-status';
+    }
+    if (diff) diff.textContent = 'Choose a repository to see local changes.';
+    return;
+  }
+  try {
+    const { changes } = await getGitChanges(proj);
+    const summary = changes.length ? `GitHub: ${changes.length} change${changes.length === 1 ? '' : 's'}` : 'GitHub: clean';
+    if (status) status.textContent = summary;
+    if (statusText) {
+      statusText.textContent = changes.length ? `${changes.length} local change${changes.length === 1 ? '' : 's'}` : `Clean · ${config.branch}`;
+      statusText.className = `github-status${changes.length ? ' warn' : ' ok'}`;
+    }
+    if (diff) renderGithubDiff(changes, diff);
+  } catch (error) {
+    if (status) status.textContent = 'GitHub: status unavailable';
+    if (statusText) {
+      statusText.textContent = error.message;
+      statusText.className = 'github-status warn';
+    }
+  }
+}
+
+function scheduleGithubStatus() {
+  clearTimeout(githubStatusTimer);
+  githubStatusTimer = setTimeout(() => refreshGithubStatus(), 250);
+}
+
+function setGithubOutput(message) {
+  const output = document.getElementById('githubCommandOutput');
+  if (output) output.textContent = String(message || '');
+}
+
+function syncGithubControlsToProject() {
+  const proj = getActiveProject();
+  if (!proj) return;
+  const config = getGitConfig(proj);
+  config.repo = document.getElementById('githubRepoInput').value.trim();
+  config.branch = document.getElementById('githubBranchInput').value.trim() || 'main';
+  saveProjects();
+}
+
+function setGithubBusy(busy) {
+  githubBusy = busy;
+  ['githubFetchRepos', 'githubFetchBranches', 'githubCreateRepo', 'githubPull', 'githubPush', 'githubSaveToken']
+    .forEach(id => {
+      const button = document.getElementById(id);
+      if (button) button.disabled = busy;
+    });
+}
+
+async function githubListRepos() {
+  const select = document.getElementById('githubRepoSelect');
+  select.replaceChildren();
+  let page = 1;
+  const repos = [];
+  while (true) {
+    const batch = await githubApi(`/user/repos?per_page=100&sort=updated&page=${page}`);
+    if (!Array.isArray(batch)) throw new Error('GitHub returned an invalid repository list.');
+    repos.push(...batch);
+    if (batch.length < 100) break;
+    page++;
+  }
+  select.add(new Option('Select a repository', ''));
+  repos.forEach(repo => select.add(new Option(`${repo.full_name}${repo.private ? ' · private' : ''}`, repo.full_name)));
+  const current = getGitConfig().repo;
+  if (repos.some(repo => repo.full_name === current)) select.value = current;
+  showToast(`Loaded ${repos.length} repositories`);
+}
+
+async function githubListBranches() {
+  const repo = document.getElementById('githubRepoInput').value.trim();
+  const encoded = githubRepoPath(repo);
+  const select = document.getElementById('githubBranchSelect');
+  select.replaceChildren();
+  let page = 1;
+  const branches = [];
+  while (true) {
+    const batch = await githubApi(`/repos/${encoded}/branches?per_page=100&page=${page}`);
+    if (!Array.isArray(batch)) throw new Error('GitHub returned an invalid branch list.');
+    branches.push(...batch);
+    if (batch.length < 100) break;
+    page++;
+  }
+  select.add(new Option('Select a branch', ''));
+  branches.forEach(branch => select.add(new Option(branch.name, branch.name)));
+  const configured = getGitConfig().branch;
+  if (branches.some(branch => branch.name === configured)) select.value = configured;
+  else if (branches.length === 1) select.value = branches[0].name;
+  if (select.value) document.getElementById('githubBranchInput').value = select.value;
+  showToast(`Loaded ${branches.length} branches`);
+}
+
+async function getGithubRef(repo, branch) {
+  const encodedRepo = githubRepoPath(repo);
+  const encodedBranch = encodeURIComponent(branch);
+  return githubApi(`/repos/${encodedRepo}/git/ref/heads/${encodedBranch}`);
+}
+
+async function getGithubTree(repo, treeSha) {
+  const encodedRepo = githubRepoPath(repo);
+  const tree = await githubApi(`/repos/${encodedRepo}/git/trees/${encodeURIComponent(treeSha)}?recursive=1`);
+  if (!tree || !Array.isArray(tree.tree)) throw new Error('GitHub returned an invalid file tree.');
+  if (tree.truncated) throw new Error('This repository tree is too large for a complete sync. GitHub truncated the tree response.');
+  return tree.tree;
+}
+
+async function fetchGithubBlob(repo, sha) {
+  const encodedRepo = githubRepoPath(repo);
+  const blob = await githubApi(`/repos/${encodedRepo}/git/blobs/${encodeURIComponent(sha)}`);
+  if (!blob || blob.encoding !== 'base64' || typeof blob.content !== 'string') {
+    throw new Error(`GitHub returned an unsupported blob (${sha}).`);
+  }
+  return base64ToBytes(blob.content.replace(/\s/g, ''));
+}
+
+async function withGithubBusy(action) {
+  if (githubBusy) return;
+  setGithubBusy(true);
+  try {
+    await action();
+  } catch (error) {
+    console.error('GitHub sync failed', error);
+    setGithubOutput(error.message || String(error));
+    showToast(error.message || 'GitHub sync failed');
+  } finally {
+    setGithubBusy(false);
+    scheduleGithubStatus();
+  }
+}
+
+async function githubPull() {
+  syncGithubControlsToProject();
+  const proj = getActiveProject();
+  const config = getGitConfig(proj);
+  const repo = config.repo;
+  const branch = config.branch;
+  githubRepoPath(repo);
+  if (!branch) throw new Error('Enter a branch name.');
+
+  const { changes } = await getGitChanges(proj);
+  if (changes.length) {
+    const confirmed = await showStyledConfirm(`Pulling ${repo} (${branch}) will replace this workspace. You have ${changes.length} local change${changes.length === 1 ? '' : 's'} since the last sync. Continue?`);
+    if (!confirmed) {
+      setGithubOutput('Pull cancelled; local changes were kept.');
+      return;
+    }
+  }
+
+  const ref = await getGithubRef(repo, branch);
+  const commit = await githubApi(`/repos/${githubRepoPath(repo)}/git/commits/${encodeURIComponent(ref.object.sha)}`);
+  const tree = await getGithubTree(repo, commit.tree.sha);
+  const blobs = tree.filter(entry => entry.type === 'blob');
+  const files = [];
+  const assets = [];
+  const baseline = {};
+  for (let start = 0; start < blobs.length; start += 8) {
+    const group = await Promise.all(blobs.slice(start, start + 8).map(async entry => {
+      const path = validateGithubPath(entry.path);
+      const bytes = await fetchGithubBlob(repo, entry.sha);
+      return { path, sha: entry.sha, bytes };
+    }));
+    for (const item of group) {
+      baseline[item.path] = item.sha;
+      if (/\.ytea$/i.test(item.path)) {
+        files.push({
+          id: generateId('file'),
+          name: item.path,
+          content: new TextDecoder().decode(item.bytes)
+        });
+      } else {
+        assets.push({
+          id: generateId('asset'),
+          path: item.path,
+          mimeType: getZenopackMime(item.path),
+          dataBase64: bytesToBase64(item.bytes),
+          size: item.bytes.length
+        });
+      }
+    }
+  }
+  files.sort((a, b) => a.name.localeCompare(b.name));
+  assets.sort((a, b) => a.path.localeCompare(b.path));
+  const active = files.find(file => file.name === (getActiveFile() || {}).name) || files[0];
+  proj.files = files;
+  proj.assets = assets;
+  proj.openTabs = files.map(file => ({ type: 'file', id: file.id }));
+  proj.activeFileId = active ? active.id : null;
+  setGithubBaseline(proj, config, baseline);
+  selectedAssetId = null;
+  saveProjects();
+  if (active) openCodeFile(active.id, { addTab: false });
+  else renderWorkspaceUI();
+  compileProject(false);
+  setGithubOutput(`Pulled ${files.length} source file${files.length === 1 ? '' : 's'} and ${assets.length} asset${assets.length === 1 ? '' : 's'} from ${repo}@${branch}.`);
+  showToast(`Loaded ${files.length + assets.length} files from GitHub`);
+}
+
+async function githubPush(message) {
+  syncGithubControlsToProject();
+  const proj = getActiveProject();
+  const config = getGitConfig(proj);
+  const repo = config.repo;
+  const branch = config.branch;
+  githubRepoPath(repo);
+  if (!branch) throw new Error('Enter a branch name.');
+  if (!String(message || '').trim()) throw new Error('Enter a commit message.');
+
+  const { local, baseline } = await getGitChanges(proj);
+  const ref = await getGithubRef(repo, branch);
+  const refSha = ref.object.sha;
+  const commit = await githubApi(`/repos/${githubRepoPath(repo)}/git/commits/${encodeURIComponent(refSha)}`);
+  const remoteTree = await getGithubTree(repo, commit.tree.sha);
+  const remote = new Map(remoteTree.filter(entry => entry.type === 'blob').map(entry => [entry.path, entry.sha]));
+  const conflicts = [];
+  for (const [path, entry] of local) {
+    const remoteSha = remote.get(path);
+    const expectedSha = baseline[path];
+    if (expectedSha ? remoteSha !== expectedSha && remoteSha !== entry.sha : remoteSha && remoteSha !== entry.sha) {
+      conflicts.push(path);
+    }
+  }
+  for (const path of Object.keys(baseline)) {
+    if (!local.has(path) && remote.get(path) !== baseline[path]) conflicts.push(path);
+  }
+  if (conflicts.length) {
+    throw new Error(`Remote files changed since the last sync (${conflicts.slice(0, 5).join(', ')}${conflicts.length > 5 ? ', …' : ''}). Pull first to review those changes.`);
+  }
+
+  const treeEntries = [];
+  const nextBaseline = {};
+  const pendingBlobs = [];
+  for (const [path, entry] of local) {
+    nextBaseline[path] = entry.sha;
+    if (remote.get(path) !== entry.sha) pendingBlobs.push(entry);
+  }
+  for (let start = 0; start < pendingBlobs.length; start += 8) {
+    const group = await Promise.all(pendingBlobs.slice(start, start + 8).map(async entry => {
+      const blob = await githubApi(`/repos/${githubRepoPath(repo)}/git/blobs`, {
+        method: 'POST',
+        body: JSON.stringify({ content: bytesToBase64(entry.bytes), encoding: 'base64' })
+      });
+      return { path: entry.path, mode: '100644', type: 'blob', sha: blob.sha };
+    }));
+    treeEntries.push(...group);
+  }
+  for (const path of Object.keys(baseline)) {
+    if (!local.has(path) && remote.has(path)) {
+      treeEntries.push({ path, mode: '100644', type: 'blob', sha: null });
+    }
+  }
+
+  if (!treeEntries.length) {
+    setGithubBaseline(proj, config, nextBaseline);
+    saveProjects();
+    setGithubOutput(`Already up to date with ${repo}@${branch}; no commit created.`);
+    showToast('GitHub is already up to date');
+    return;
+  }
+
+  const rootTree = await githubApi(`/repos/${githubRepoPath(repo)}/git/trees`, {
+    method: 'POST',
+    body: JSON.stringify({ base_tree: commit.tree.sha, tree: treeEntries })
+  });
+  const newCommit = await githubApi(`/repos/${githubRepoPath(repo)}/git/commits`, {
+    method: 'POST',
+    body: JSON.stringify({ message: String(message).trim(), tree: rootTree.sha, parents: [refSha] })
+  });
+  await githubApi(`/repos/${githubRepoPath(repo)}/git/refs/heads/${encodeURIComponent(branch)}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ sha: newCommit.sha, force: false })
+  });
+  setGithubBaseline(proj, config, nextBaseline);
+  saveProjects();
+  setGithubOutput(`Pushed ${treeEntries.length} path change${treeEntries.length === 1 ? '' : 's'} to ${repo}@${branch} in commit ${newCommit.sha.slice(0, 7)}.`);
+  showToast(`Saved to GitHub (${newCommit.sha.slice(0, 7)})`);
+}
+
+async function githubCreateRepo() {
+  const name = document.getElementById('githubNewRepo').value.trim();
+  if (!/^[A-Za-z0-9_.-]+$/.test(name)) throw new Error('Enter a repository name using letters, numbers, dots, underscores, or hyphens.');
+  const repo = await githubApi('/user/repos', {
+    method: 'POST',
+    body: JSON.stringify({ name, private: true, auto_init: true })
+  });
+  const fullName = repo.full_name;
+  document.getElementById('githubRepoInput').value = fullName;
+  document.getElementById('githubBranchInput').value = repo.default_branch || 'main';
+  getGitConfig().repo = fullName;
+  getGitConfig().branch = repo.default_branch || 'main';
+  saveProjects();
+  await githubListRepos();
+  document.getElementById('githubRepoSelect').value = fullName;
+  setGithubOutput(`Created private repository ${fullName}.`);
+  showToast(`Created ${fullName}`);
+}
+
+async function runGithubCommand(rawCommand) {
+  const command = String(rawCommand || '').trim().split(/\s+/)[0];
+  if (!command) return;
+  const remainder = String(rawCommand).trim().slice(command.length).trim();
+  if (command === 'status' || command === 'diff') {
+    const { changes } = await getGitChanges();
+    const text = changes.length
+      ? changes.map(change => `${change.type.padEnd(8)} ${change.path}`).join('\n')
+      : 'Working tree clean.';
+    setGithubOutput(text);
+    renderGithubDiff(changes);
+  } else if (command === 'branch') {
+    const repoPath = githubRepoPath(getGitConfig().repo);
+    const branches = [];
+    for (let page = 1; ; page++) {
+      const batch = await githubApi(`/repos/${repoPath}/branches?per_page=100&page=${page}`);
+      if (!Array.isArray(batch)) throw new Error('GitHub returned an invalid branch list.');
+      branches.push(...batch);
+      if (batch.length < 100) break;
+    }
+    const active = getGitConfig().branch;
+    setGithubOutput(branches.map(item => `${item.name === active ? '* ' : '  '}${item.name}`).join('\n') || 'No branches found.');
+  } else if (command === 'checkout') {
+    if (!remainder) throw new Error('Usage: checkout <branch>');
+    const repo = getGitConfig().repo;
+    const ref = await getGithubRef(repo, remainder);
+    getGitConfig().branch = remainder;
+    document.getElementById('githubBranchInput').value = remainder;
+    const branchSelect = document.getElementById('githubBranchSelect');
+    if (!Array.from(branchSelect.options).some(option => option.value === remainder)) {
+      branchSelect.add(new Option(remainder, remainder));
+    }
+    branchSelect.value = remainder;
+    saveProjects();
+    setGithubOutput(`Checked out ${repo}@${remainder} (${ref.object.sha.slice(0, 7)}). Pull to load its files.`);
+  } else if (command === 'pull') {
+    await githubPull();
+  } else if (command === 'push') {
+    if (!remainder) throw new Error('Usage: push <commit message>');
+    await githubPush(remainder);
+  } else {
+    throw new Error('Unknown command. Use pull, push <message>, status, diff, branch, or checkout <branch>.');
+  }
 }
 
 function textToByteArray(text) {
@@ -2629,6 +3108,102 @@ document.getElementById('btnExport').addEventListener('click', () => {
     console.error(err);
     showToast('Export failed: ' + (err && err.message ? err.message : err));
   }
+});
+
+function openGithubModal() {
+  const modal = document.getElementById('githubModal');
+  const config = getGitConfig();
+  document.getElementById('githubRepoInput').value = config.repo;
+  document.getElementById('githubBranchInput').value = config.branch;
+  document.getElementById('githubToken').value = '';
+  const hasToken = Boolean(localStorage.getItem(GITHUB_TOKEN_KEY));
+  document.getElementById('githubTokenStatus').textContent = hasToken
+    ? 'Token saved in this browser. Clear / Logout before leaving a shared computer.'
+    : 'No token saved. Use a token with repository contents read/write access (classic PAT: repo scope). Anyone using this browser profile can access a saved token.';
+  modal.hidden = false;
+  refreshGithubStatus();
+  if (hasToken) {
+    withGithubBusy(async () => {
+      await githubListRepos();
+      if (config.repo) await githubListBranches();
+    });
+  }
+}
+
+function closeGithubModal() {
+  document.getElementById('githubModal').hidden = true;
+}
+
+document.getElementById('btnGitHubSync').addEventListener('click', openGithubModal);
+document.getElementById('githubClose').addEventListener('click', closeGithubModal);
+document.getElementById('githubModal').addEventListener('click', event => {
+  if (event.target.id === 'githubModal') closeGithubModal();
+});
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !document.getElementById('githubModal').hidden) closeGithubModal();
+});
+document.getElementById('githubSaveToken').addEventListener('click', () => {
+  const tokenInput = document.getElementById('githubToken');
+  const token = tokenInput.value.trim();
+  if (!token) {
+    showToast('Paste a GitHub token first');
+    return;
+  }
+  localStorage.setItem(GITHUB_TOKEN_KEY, token);
+  tokenInput.value = '';
+  document.getElementById('githubTokenStatus').textContent = 'Token saved in this browser. Clear / Logout before leaving a shared computer.';
+  withGithubBusy(async () => {
+    const user = await githubApi('/user');
+    await githubListRepos();
+    showToast(`Connected as ${user.login}`);
+  });
+});
+document.getElementById('githubClearToken').addEventListener('click', () => {
+  localStorage.removeItem(GITHUB_TOKEN_KEY);
+  document.getElementById('githubToken').value = '';
+  document.getElementById('githubTokenStatus').textContent = 'Token cleared from this browser.';
+  document.getElementById('githubRepoSelect').replaceChildren(new Option('Fetch repositories or enter one below', ''));
+  document.getElementById('githubBranchSelect').replaceChildren(new Option('Fetch branches or enter one below', ''));
+  showToast('GitHub token cleared');
+});
+document.getElementById('githubFetchRepos').addEventListener('click', () => {
+  withGithubBusy(() => githubListRepos());
+});
+document.getElementById('githubRepoSelect').addEventListener('change', () => {
+  const repo = document.getElementById('githubRepoSelect').value;
+  document.getElementById('githubRepoInput').value = repo;
+  syncGithubControlsToProject();
+  if (repo) withGithubBusy(() => githubListBranches());
+});
+document.getElementById('githubRepoInput').addEventListener('change', () => {
+  syncGithubControlsToProject();
+});
+document.getElementById('githubFetchBranches').addEventListener('click', () => {
+  withGithubBusy(() => githubListBranches());
+});
+document.getElementById('githubBranchSelect').addEventListener('change', () => {
+  document.getElementById('githubBranchInput').value = document.getElementById('githubBranchSelect').value;
+  syncGithubControlsToProject();
+});
+document.getElementById('githubBranchInput').addEventListener('change', syncGithubControlsToProject);
+document.getElementById('githubCreateRepo').addEventListener('click', () => {
+  withGithubBusy(() => githubCreateRepo());
+});
+document.getElementById('githubPull').addEventListener('click', () => {
+  withGithubBusy(() => githubPull());
+});
+document.getElementById('githubPush').addEventListener('click', async () => {
+  const message = await showStyledPrompt('Commit message:', 'Update project');
+  if (message === null) return;
+  withGithubBusy(() => githubPush(message));
+});
+document.getElementById('githubCommandForm').addEventListener('submit', event => {
+  event.preventDefault();
+  const input = document.getElementById('githubCommandInput');
+  const command = input.value.trim();
+  if (!command) return;
+  input.value = '';
+  withGithubBusy(() => runGithubCommand(command));
 });
 
 function showToast(msg) {

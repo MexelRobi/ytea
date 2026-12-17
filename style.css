@@ -1380,3 +1380,157 @@ body {
   from { transform: scale(0.95); opacity: 0; }
   to { transform: scale(1); opacity: 1; }
 }
+
+/* GitHub sync */
+.github-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(0, 0, 0, 0.72);
+}
+.github-overlay[hidden] { display: none; }
+.github-modal {
+  display: flex;
+  flex-direction: column;
+  width: min(720px, 100%);
+  max-height: min(88vh, 850px);
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  background: var(--bg-elevated);
+  box-shadow: 0 18px 60px rgba(0, 0, 0, 0.55);
+}
+.github-modal-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 20px 22px 14px;
+  border-bottom: 1px solid var(--border);
+}
+.github-modal-header h2 { color: var(--text-bright); font-size: 17px; }
+.github-modal-header p,
+.github-help { color: var(--text-muted); font-size: 11px; margin-top: 5px; }
+.github-close {
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 24px;
+  line-height: 1;
+  cursor: pointer;
+}
+.github-close:hover { color: var(--text-bright); }
+.github-modal-body {
+  padding: 18px 22px 22px;
+  overflow-y: auto;
+}
+.github-label {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+.github-modal input,
+.github-modal select {
+  width: 100%;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  outline: 0;
+  background: var(--bg-panel);
+  color: var(--text-main);
+  font: 12px var(--font-ui);
+}
+.github-modal input:focus,
+.github-modal select:focus { border-color: var(--accent); }
+.github-token-row,
+.github-create-row > div,
+.github-actions,
+.github-console form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.github-token-row input,
+.github-create-row input,
+.github-console form input { flex: 1; }
+.github-button {
+  flex: 0 0 auto;
+  padding: 8px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: var(--bg-panel);
+  color: var(--text-main);
+  font: 500 11px var(--font-ui);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.github-button:hover { border-color: var(--accent); color: var(--text-bright); }
+.github-button.primary { border-color: var(--accent); color: var(--accent); }
+.github-button.danger { color: var(--danger); }
+.github-button:disabled { cursor: wait; opacity: 0.55; }
+.github-help { margin-bottom: 16px; }
+.github-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px 8px;
+  align-items: end;
+}
+.github-field { min-width: 0; }
+.github-fetch-button { margin-bottom: 1px; }
+.github-create-row { margin-top: 16px; }
+.github-actions {
+  margin-top: 18px;
+  flex-wrap: wrap;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+.github-status { margin-left: auto; color: var(--text-muted); font-size: 11px; }
+.github-status.warn { color: #e8b57a; }
+.github-status.ok { color: var(--accent); }
+.github-diff {
+  max-height: 120px;
+  overflow: auto;
+  margin-top: 10px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg-panel);
+  color: var(--text-muted);
+  font: 10px/1.6 var(--font-code);
+  white-space: pre-wrap;
+}
+.github-console {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.github-console summary { color: var(--text-main); font-size: 12px; cursor: pointer; }
+.github-console p { margin: 9px 0; color: var(--text-muted); font-size: 10px; }
+.github-console code { color: var(--accent); font-family: var(--font-code); }
+.github-console pre {
+  max-height: 110px;
+  overflow: auto;
+  margin-top: 8px;
+  padding: 8px;
+  border-radius: 6px;
+  background: var(--bg-panel);
+  color: var(--text-main);
+  font: 10px/1.5 var(--font-code);
+  white-space: pre-wrap;
+}
+@media (max-width: 640px) {
+  .github-overlay { padding: 8px; }
+  .github-modal-header, .github-modal-body { padding-left: 14px; padding-right: 14px; }
+  .github-token-row { flex-wrap: wrap; }
+  .github-token-row input { flex-basis: 100%; }
+  .github-grid { grid-template-columns: minmax(0, 1fr); }
+  .github-fetch-button { justify-self: start; }
+  .github-status { margin-left: 0; }
+}

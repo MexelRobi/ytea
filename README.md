@@ -141,6 +141,12 @@ ytea/
 
 Workspaces and files are stored in the browser (`localStorage`). Export writes a standalone HTML file.
 
+### GitHub sync
+
+Use **GitHub** in the title bar to connect a repository with a personal access token that can read and write its contents (a classic PAT needs the `repo` scope). ytea stores the token in this browser's `localStorage`, where anyone using the same browser profile can access it; on a shared computer, select **Clear / Logout** before leaving. The browser sends requests directly to `api.github.com`—no proxy is used.
+
+Select or enter an `owner/repo` and branch, then use **Load from GitHub** to replace the current workspace or **Save to GitHub** to push the workspace as one Git commit. Pull warns when local files differ from the last sync. GitHub sync includes `.ytea` source files and foldered/binary assets. The command console also supports `pull`, `push <message>`, `status`, `diff`, `branch`, and `checkout <branch>`.
+
 ---
 
 ## Philosophy
