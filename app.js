@@ -1177,7 +1177,7 @@ const GIT_HELP_TEXT = [
   '  git checkout <branch> | git checkout -b <branch>',
   '  git diff | git reset --hard',
   '  git remote add <name> <url> | git remote -v',
-  '  git push [remote] [branch] | git pull [remote] [branch]',
+  '  git push [--force] [remote] [branch] | git pull [remote] [branch]',
   '  git proxy | git proxy set <url> | git proxy reset',
   '  git config http.proxy [url]',
   '  git config user.name ["<name>"] | git config user.email ["<email>"]',
@@ -1364,9 +1364,19 @@ async function runGitOperation(args) {
     throw new Error('Usage: git remote add <name> <url> | git remote -v');
   }
   if (subcommand === 'push' || subcommand === 'pull') {
-    if (argv.length > 2) throw new Error(`Usage: git ${subcommand} [remote] [branch]`);
-    const remote = argv[0] || 'origin';
-    const ref = argv[1] || await git.currentBranch({ fs, dir });
+    if (subcommand === 'pull' && argv.includes('--force')) {
+      throw new Error('The --force option is only supported by git push.');
+    }
+    const force = subcommand === 'push' && argv.includes('--force');
+    const pushArgs = subcommand === 'push' ? argv.filter(arg => arg !== '--force') : argv;
+    if (pushArgs.length > 2) {
+      const usage = subcommand === 'push'
+        ? 'Usage: git push [--force] [remote] [branch]'
+        : 'Usage: git pull [remote] [branch]';
+      throw new Error(usage);
+    }
+    const remote = pushArgs[0] || 'origin';
+    const ref = pushArgs[1] || await git.currentBranch({ fs, dir });
     if (!ref) throw new Error(`Cannot ${subcommand} without a current branch.`);
     const remoteOptions = { fs, http, dir, remote, ref, corsProxy: getGitProxy(), onAuth: () => gitAuth() };
     if (subcommand === 'pull') {
@@ -1380,7 +1390,7 @@ async function runGitOperation(args) {
       });
       await syncGitToWorkspace(context);
     } else {
-      await git.push(remoteOptions);
+      await git.push({ ...remoteOptions, force });
     }
     return `${subcommand === 'pull' ? 'Pulled' : 'Pushed'} ${remote}/${ref}.`;
   }
