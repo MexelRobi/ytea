@@ -1,11 +1,11 @@
 const STORAGE_KEY = 'ytea_pure_workspaces_v4';
 const ACTIVE_PROJECT_KEY = 'ytea_pure_active_ws_v4';
 const CATALOG_CACHE_KEY = 'ytea_official_catalog_v1';
-const GIT_AUTH_KEY = 'ytea_git_auth';
+const GIT_CONFIG_KEY = 'ytea_git_config';
 const GIT_BACKUP_KEY = 'ytea_pure_workspaces_v4_backup';
 const ISOGIT_URL = 'https://esm.sh/isomorphic-git@1.30.1';
 const LIGHTNING_FS_URL = 'https://esm.sh/@isomorphic-git/lightning-fs@4.6.2';
-const GIT_CORS_PROXY = 'https://isomorphic-git.org';
+const DEFAULT_GIT_PROXY = 'https://isomorphic-git.org';
 
 const MDN_CSS_URL = 'https://cdn.jsdelivr.net/npm/mdn-data@2.18.0/css/properties.json';
 const HTML_TAGS_URL = 'https://cdn.jsdelivr.net/npm/html-tags@3.3.1/html-tags.json';
@@ -277,6 +277,10 @@ let acTokenStart = 0;
 let acDebounceTimer = null;
 let gitModulesPromise = null;
 let gitCommandQueue = Promise.resolve();
+let gitCommandHistory = [];
+let gitCommandHistoryIndex = 0;
+let gitCommandHistoryDraft = '';
+let lastEditorStage = 'view-code';
 const gitFilesystems = new Map();
 
 let UI_TAG_SUGGESTIONS = [];
@@ -988,28 +992,51 @@ async function syncGitToWorkspace({ fs, dir, proj }) {
   compileProject(false);
 }
 
-function getStoredGitToken() {
-  const value = localStorage.getItem(GIT_AUTH_KEY);
-  if (!value) return '';
-  try {
-    const auth = JSON.parse(value);
-    return typeof auth.token === 'string' ? auth.token : '';
-  } catch {
-    return value;
+function readGitConfig() {
+  const raw = localStorage.getItem(GIT_CONFIG_KEY);
+  if (!raw) return {};
+  const config = JSON.parse(raw);
+  if (!config || typeof config !== 'object' || Array.isArray(config)) {
+    throw new Error('Git configuration is invalid; clear ytea_git_config and reconfigure Git.');
   }
+  return config;
+}
+
+function saveGitConfig(config) {
+  localStorage.setItem(GIT_CONFIG_KEY, JSON.stringify(config));
+}
+
+function getGitProxy() {
+  const proxy = readGitConfig().proxy;
+  return proxy ? normalizeGitProxy(proxy) : DEFAULT_GIT_PROXY;
 }
 
 function gitAuth() {
-  const token = getStoredGitToken();
+  const token = readGitConfig().token;
   return token ? { username: token } : {};
 }
 
-function migrateGitToken() {
-  const legacyToken = localStorage.getItem('ytea_github_pat_v1');
-  if (!legacyToken) return;
-  if (!localStorage.getItem(GIT_AUTH_KEY)) {
-    localStorage.setItem(GIT_AUTH_KEY, JSON.stringify({ token: legacyToken }));
+function migrateGitConfiguration() {
+  const currentAuth = localStorage.getItem('ytea_git_auth');
+  const olderToken = localStorage.getItem('ytea_github_pat_v1');
+  if (!currentAuth && !olderToken) return;
+  const rawConfig = localStorage.getItem(GIT_CONFIG_KEY);
+  let config = rawConfig ? JSON.parse(rawConfig) : {};
+  if (!config || typeof config !== 'object' || Array.isArray(config)) {
+    throw new Error('Git configuration is invalid; clear ytea_git_config and reconfigure Git.');
   }
+  let token = olderToken || '';
+  if (currentAuth) {
+    try {
+      const auth = JSON.parse(currentAuth);
+      if (auth && typeof auth.token === 'string') token = auth.token;
+    } catch {
+      token = currentAuth;
+    }
+  }
+  if (!config.token && token) config.token = token;
+  saveGitConfig(config);
+  localStorage.removeItem('ytea_git_auth');
   localStorage.removeItem('ytea_github_pat_v1');
 }
 
@@ -1127,10 +1154,87 @@ async function copyGitTree(fs, source, destination) {
   }
 }
 
+function normalizeGitProxy(value) {
+  let url;
+  try {
+    url = new URL(String(value || ''));
+  } catch {
+    throw new Error('Proxy must be a valid HTTPS Cloudflare Worker URL.');
+  }
+  if (url.protocol !== 'https:' || !url.hostname || url.pathname !== '/' ||
+      url.username || url.password || url.search || url.hash) {
+    throw new Error('Proxy must be an HTTPS Cloudflare Worker origin without a path, credentials, query, or fragment.');
+  }
+  return url.href.replace(/\/+$/, '');
+}
+
+const GIT_HELP_TEXT = [
+  'Git console commands:',
+  '  git init | git clone <url> | git status | git add <file|.>',
+  '  git commit -m "<message>" | git log',
+  '  git branch [name] | git branch -d <name>',
+  '  git checkout <branch> | git checkout -b <branch>',
+  '  git diff | git reset --hard',
+  '  git remote add <name> <url> | git remote -v',
+  '  git push [remote] [branch] | git pull [remote] [branch]',
+  '  git proxy | git proxy set <url> | git proxy reset',
+  '  git config http.proxy [url]',
+  '  git config user.name "<name>" | git config user.email "<email>"',
+  '  git config github.token <PAT> | git config --unset github.token',
+  '  help | clear'
+].join('\n');
+
 async function runGitOperation(args) {
   if (args[0] !== 'git') throw new Error('Commands must start with "git".');
   const [subcommand, ...argv] = args.slice(1);
   if (!subcommand) throw new Error('Usage: git <command>.');
+
+  if (subcommand === 'proxy') {
+    const config = readGitConfig();
+    if (!argv.length) return getGitProxy();
+    if (argv[0] === 'set' && argv.length === 2) {
+      config.proxy = normalizeGitProxy(argv[1]);
+      saveGitConfig(config);
+      return `Git proxy set to ${config.proxy}`;
+    }
+    if (argv.length === 1 && argv[0] === 'reset') {
+      delete config.proxy;
+      saveGitConfig(config);
+      return `Git proxy reset to ${DEFAULT_GIT_PROXY}`;
+    }
+    throw new Error('Usage: git proxy [set <url>|reset]');
+  }
+
+  if (subcommand === 'config') {
+    const config = readGitConfig();
+    if (argv.length === 1 && argv[0] === 'http.proxy') return getGitProxy();
+    if (argv.length === 2 && argv[0] === 'http.proxy') {
+      config.proxy = normalizeGitProxy(argv[1]);
+      saveGitConfig(config);
+      return `Git proxy set to ${config.proxy}`;
+    }
+    if (argv.length === 2 && argv[0] === '--unset' && argv[1] === 'github.token') {
+      delete config.token;
+      saveGitConfig(config);
+      return 'Cleared GitHub token.';
+    }
+    if (argv[0] === '--unset') throw new Error('Only "git config --unset github.token" is supported.');
+    if (argv.length !== 2) throw new Error('Usage: git config user.name "<name>", user.email "<email>", github.token <PAT>, or http.proxy <url>');
+    const [key, value] = argv;
+    if (!value) throw new Error(`Usage: git config ${key} <value>`);
+    if (key === 'github.token') {
+      config.token = value;
+      saveGitConfig(config);
+      return 'Saved GitHub token separately from workspace and Git storage.';
+    }
+    if (key === 'user.name' || key === 'user.email') {
+      config[key] = value;
+      saveGitConfig(config);
+      return `Set ${key}.`;
+    }
+    throw new Error(`Unsupported Git config key: ${key}`);
+  }
+
   const context = await getGitContext();
   const { git, http, fs, dir, proj } = context;
 
@@ -1147,32 +1251,14 @@ async function runGitOperation(args) {
     const tempDir = `/clone-${encodeURIComponent(proj.id)}-${Date.now()}`;
     await git.clone({
       fs, http, dir: tempDir, url: argv[0],
-      corsProxy: GIT_CORS_PROXY,
-      onAuth: gitAuth
+      corsProxy: getGitProxy(),
+      onAuth: () => gitAuth()
     });
     await removeGitPath(fs, dir);
     await copyGitTree(fs, tempDir, dir);
     await removeGitPath(fs, tempDir);
     await syncGitToWorkspace(context);
     return `Cloned ${argv[0]} into workspace ${proj.name}.`;
-  }
-
-  if (subcommand === 'config') {
-    if (argv.length === 2 && argv[0] === '--unset' && argv[1] === 'github.token') {
-      localStorage.removeItem(GIT_AUTH_KEY);
-      return 'Cleared GitHub token.';
-    }
-    if (argv[0] === '--unset') throw new Error('Only "git config --unset github.token" is supported.');
-    if (argv.length !== 2) throw new Error('Usage: git config user.name "<name>", user.email "<email>", or github.token <PAT>');
-    const [key, value] = argv;
-    if (!value) throw new Error(`Usage: git config ${key} <value>`);
-    if (key === 'github.token') {
-      localStorage.setItem(GIT_AUTH_KEY, JSON.stringify({ token: value }));
-      return 'Saved GitHub token separately from workspace and Git storage.';
-    }
-    if (key !== 'user.name' && key !== 'user.email') throw new Error(`Unsupported Git config key: ${key}`);
-    await git.setConfig({ fs, dir, path: key, value });
-    return `Set ${key}.`;
   }
 
   await syncWorkspaceToGit(context);
@@ -1195,8 +1281,9 @@ async function runGitOperation(args) {
   }
   if (subcommand === 'commit') {
     if (argv.length !== 2 || argv[0] !== '-m' || !argv[1].trim()) throw new Error('Usage: git commit -m "<message>"');
-    const name = await git.getConfig({ fs, dir, path: 'user.name' });
-    const email = await git.getConfig({ fs, dir, path: 'user.email' });
+    const config = readGitConfig();
+    const name = config['user.name'];
+    const email = config['user.email'];
     if (!name || !email) throw new Error('Set user.name and user.email with git config before committing.');
     const oid = await git.commit({ fs, dir, message: argv[1], author: { name, email } });
     return `[${(await git.currentBranch({ fs, dir })) || 'HEAD'} ${oid.slice(0, 7)}] ${argv[1].split('\n')[0]}`;
@@ -1263,10 +1350,11 @@ async function runGitOperation(args) {
     const remote = argv[0] || 'origin';
     const ref = argv[1] || await git.currentBranch({ fs, dir });
     if (!ref) throw new Error(`Cannot ${subcommand} without a current branch.`);
-    const remoteOptions = { fs, http, dir, remote, ref, corsProxy: GIT_CORS_PROXY, onAuth: gitAuth };
+    const remoteOptions = { fs, http, dir, remote, ref, corsProxy: getGitProxy(), onAuth: () => gitAuth() };
     if (subcommand === 'pull') {
-      const name = await git.getConfig({ fs, dir, path: 'user.name' });
-      const email = await git.getConfig({ fs, dir, path: 'user.email' });
+      const config = readGitConfig();
+      const name = config['user.name'];
+      const email = config['user.email'];
       await git.pull({
         ...remoteOptions,
         singleBranch: true,
@@ -1304,11 +1392,51 @@ async function runGitConsoleCommand(rawCommand) {
   const displayCommand = command.replace(/^(git\s+config\s+github\.token\s+).+$/i, '$1<redacted>');
   appendGitConsole('info', `$ ${displayCommand}`);
   try {
-    const output = await runGitOperation(tokenizeCommand(command));
+    const args = tokenizeCommand(command);
+    if (args.length === 1 && args[0] === 'clear') {
+      clearGitConsole();
+      return;
+    }
+    const output = args.length === 1 && args[0] === 'help'
+      ? GIT_HELP_TEXT
+      : args.length === 2 && args[0] === 'git' && args[1] === 'help'
+        ? GIT_HELP_TEXT
+        : await runGitOperation(args);
     if (output) appendGitConsole('info', output);
   } catch (error) {
     console.error('Git command failed', error);
     appendGitConsole('error', error.message || String(error));
+  }
+}
+
+function clearGitConsole() {
+  const output = document.getElementById('gitConsoleOutput');
+  if (output) output.replaceChildren();
+}
+
+function handleGitConsoleInput(event) {
+  const input = event.currentTarget;
+  if (event.key === 'ArrowUp' && gitCommandHistory.length) {
+    event.preventDefault();
+    if (gitCommandHistoryIndex === gitCommandHistory.length) gitCommandHistoryDraft = input.value;
+    gitCommandHistoryIndex = Math.max(0, gitCommandHistoryIndex - 1);
+    input.value = gitCommandHistory[gitCommandHistoryIndex];
+  } else if (event.key === 'ArrowDown' && gitCommandHistoryIndex < gitCommandHistory.length) {
+    event.preventDefault();
+    gitCommandHistoryIndex++;
+    input.value = gitCommandHistoryIndex === gitCommandHistory.length
+      ? gitCommandHistoryDraft
+      : gitCommandHistory[gitCommandHistoryIndex];
+  } else if (event.key === 'Enter') {
+    event.preventDefault();
+    const command = input.value;
+    input.value = '';
+    if (command.trim() && gitCommandHistory[gitCommandHistory.length - 1] !== command.trim()) {
+      gitCommandHistory.push(command.trim());
+    }
+    gitCommandHistoryIndex = gitCommandHistory.length;
+    gitCommandHistoryDraft = '';
+    gitCommandQueue = gitCommandQueue.then(() => runGitConsoleCommand(command));
   }
 }
 
@@ -2621,6 +2749,12 @@ function switchEditorStage(viewId) {
   hideAutocomplete();
   document.querySelectorAll('.editor-view').forEach(v => v.classList.remove('active'));
   document.getElementById(viewId).classList.add('active');
+  const isGitConsole = viewId === 'view-git-console';
+  if (!isGitConsole) lastEditorStage = viewId;
+  document.querySelector('.editor-area').classList.toggle('git-console-active', isGitConsole);
+  document.querySelectorAll('.activity-bar .act-item[data-view]').forEach(button => {
+    button.classList.toggle('active', button.dataset.view === (isGitConsole ? 'git-console' : 'explorer'));
+  });
 }
 
 function syncEditorScroll() {
@@ -2696,8 +2830,6 @@ function clearRunConsole() {
   const output = document.getElementById('runConsoleOutput');
   if (!output) return;
   output.innerHTML = '<div class="run-console-empty">Run the project to see console output.</div>';
-  const gitOutput = document.getElementById('gitConsoleOutput');
-  if (gitOutput) gitOutput.innerHTML = '<div class="run-console-empty">Enter a command such as git status.</div>';
 }
 
 function appendRunConsoleMessage(level, text) {
@@ -2735,6 +2867,14 @@ document.getElementById('btnConsole').addEventListener('click', () => {
 });
 document.getElementById('btnClearConsole').addEventListener('click', clearRunConsole);
 document.getElementById('btnHideConsole').addEventListener('click', () => setRunConsoleVisible(false));
+document.querySelector('.activity-bar [data-view="explorer"]').addEventListener('click', () => {
+  switchEditorStage(lastEditorStage);
+});
+document.getElementById('actGitConsole').addEventListener('click', () => {
+  switchEditorStage('view-git-console');
+  document.getElementById('gitCommandInput').focus();
+});
+document.getElementById('gitCommandInput').addEventListener('keydown', handleGitConsoleInput);
 
 codeEditor.addEventListener('scroll', () => {
   syncEditorScroll();
@@ -3236,14 +3376,6 @@ document.getElementById('btnExport').addEventListener('click', () => {
   }
 });
 
-document.getElementById('gitCommandForm').addEventListener('submit', event => {
-  event.preventDefault();
-  const input = document.getElementById('gitCommandInput');
-  const command = input.value;
-  input.value = '';
-  gitCommandQueue = gitCommandQueue.then(() => runGitConsoleCommand(command));
-});
-
 function showToast(msg) {
   const t = document.getElementById('toast');
   t.textContent = msg;
@@ -3252,7 +3384,7 @@ function showToast(msg) {
   t._timer = setTimeout(() => t.classList.remove('visible'), 2200);
 }
 
-migrateGitToken();
+migrateGitConfiguration();
 loadProjects();
 applyFallbackCatalogs();
 openCodeFile(getActiveProject().activeFileId);

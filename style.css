@@ -765,25 +765,32 @@ body {
 
 .git-console-output {
   flex: 1;
-  min-height: 36px;
-  max-height: 80px;
+  min-height: 0;
   overflow: auto;
-  padding: 4px 14px;
-  border-top: 1px solid rgba(36, 48, 40, 0.7);
+  padding: 16px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  background: #0c100e;
 }
 
-.git-console-form {
+.git-console-view {
+  flex-direction: column;
+  background: #0c100e;
+  color: var(--text-main);
+  font-family: var(--font-code);
+  font-size: 12px;
+}
+
+.git-console-prompt {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 14px;
+  padding: 9px 16px;
   border-top: 1px solid var(--border);
   color: var(--accent);
 }
 
-.git-console-form input {
+.git-console-prompt input {
   flex: 1;
   min-width: 0;
   border: 0;
@@ -791,6 +798,11 @@ body {
   background: transparent;
   color: var(--text-main);
   font: inherit;
+}
+
+.editor-area.git-console-active .tab-bar-wrapper,
+.editor-area.git-console-active .breadcrumb {
+  display: none;
 }
 
 @keyframes viewIn {
@@ -1324,7 +1336,6 @@ body {
 }
 
 @media (max-width: 640px) {
-  .activity-bar { display: none; }
   .sidebar { width: 150px; }
   .titlebar-right .tb-btn:not(.tb-accent) { display: none; }
 }

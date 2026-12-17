@@ -70,8 +70,11 @@
     <div class="workbench">
       <aside class="activity-bar">
         <div class="act-top">
-          <button class="act-item active" data-sidebar="explorer" title="Files">
+          <button class="act-item active" data-view="explorer" title="Files">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+          </button>
+          <button class="act-item" id="actGitConsole" data-view="git-console" type="button" title="Git Console" aria-label="Git Console">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="5" r="2"/><circle cx="18" cy="7" r="2"/><circle cx="6" cy="19" r="2"/><path d="M6 7v10M8 18c6 0 10-4 10-9"/></svg>
           </button>
           <button class="act-item" id="actNewFile" title="New file">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/><path d="M12 18v-6M9 15h6"/></svg>
@@ -152,6 +155,16 @@
           <div class="readme-container" id="readmeContent"></div>
         </div>
 
+        <section class="editor-view git-console-view" id="view-git-console" aria-label="Git Console">
+          <div id="gitConsoleOutput" class="git-console-output" role="log" aria-live="polite">
+            <div class="run-console-empty">Type help to see Git console commands.</div>
+          </div>
+          <div class="git-console-prompt">
+            <label for="gitCommandInput">$</label>
+            <input id="gitCommandInput" type="text" autocomplete="off" spellcheck="false" placeholder="git status" aria-label="Git command" />
+          </div>
+        </section>
+
         <section id="runConsole" class="run-console" aria-label="Run console" hidden>
           <div class="run-console-header">
             <span>Console</span>
@@ -163,13 +176,6 @@
           <div id="runConsoleOutput" class="run-console-output" role="log" aria-live="polite">
             <div class="run-console-empty">Run the project to see console output.</div>
           </div>
-          <div id="gitConsoleOutput" class="git-console-output" role="log" aria-live="polite">
-            <div class="run-console-empty">Enter a command such as git status.</div>
-          </div>
-          <form id="gitCommandForm" class="git-console-form">
-            <label for="gitCommandInput">$</label>
-            <input id="gitCommandInput" type="text" autocomplete="off" spellcheck="false" placeholder='git status' aria-label="Git command" />
-          </form>
         </section>
       </main>
     </div>

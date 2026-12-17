@@ -143,22 +143,23 @@ Workspaces and files are stored in the browser (`localStorage`). Export writes a
 
 ### Git CLI
 
-Open **Console** and enter commands at the prompt. Git is implemented in-browser with `isomorphic-git`; each workspace's working tree and `.git` directory live separately in IndexedDB through LightningFS. Source files and assets are synchronized with the workspace, while Git metadata never enters `ytea_pure_workspaces_v4`.
+Open the Git icon in the activity bar to use the dedicated terminal. Git is implemented in-browser with `isomorphic-git`; each workspace's working tree and `.git` directory live separately in IndexedDB through LightningFS. Source files and assets are synchronized with the workspace, while Git metadata never enters `ytea_pure_workspaces_v4`. Use `help` for the full command list, `clear` to clear the terminal, and Up/Down to recall commands.
 
 ```text
 git init
 git config user.name "Your Name"
 git config user.email "you@example.com"
 git config github.token <PAT>
+git proxy set https://your-worker.example.workers.dev
 git remote add origin https://github.com/owner/repo.git
 git add .
 git commit -m "Initial commit"
 git push origin main
 ```
 
-Supported commands: `git init`, `git clone <url>`, `git status`, `git add <file|.>`, `git commit -m "<message>"`, `git log`, `git branch [name]`, `git branch -d <name>`, `git checkout <branch>`, `git checkout -b <branch>`, `git diff`, `git reset --hard`, `git remote add <name> <url>`, `git remote -v`, `git push [remote] [branch]`, `git pull [remote] [branch]`, and the config commands above. Clear the stored PAT with `git config --unset github.token`.
+Supported commands: `git init`, `git clone <url>`, `git status`, `git add <file|.>`, `git commit -m "<message>"`, `git log`, `git branch [name]`, `git branch -d <name>`, `git checkout <branch>`, `git checkout -b <branch>`, `git diff`, `git reset --hard`, `git remote add <name> <url>`, `git remote -v`, `git push [remote] [branch]`, `git pull [remote] [branch]`, `git proxy [set <url>|reset]`, and `git config http.proxy [url]`. `git proxy` and `git config http.proxy` show the active proxy; the default is `https://isomorphic-git.org`. Git identity and the PAT are configured with `git config user.name`, `git config user.email`, and `git config github.token`; clear the PAT with `git config --unset github.token`.
 
-The PAT is stored in browser `localStorage` under `ytea_git_auth`, separate from workspace data; anyone with access to this browser profile can read it. Before a Git operation replaces workspace contents, ytea saves a timestamped recovery snapshot under `ytea_pure_workspaces_v4_backup`. Remote HTTP requests use the isomorphic-git CORS proxy.
+The PAT, identity, and proxy URL are stored in browser `localStorage` under `ytea_git_config`, separate from workspace data; anyone with access to this browser profile can read them. Before a Git operation replaces workspace contents, ytea saves a timestamped recovery snapshot under `ytea_pure_workspaces_v4_backup`. Remote HTTP requests use the configured proxy.
 
 ---
 

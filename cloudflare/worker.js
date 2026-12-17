@@ -1,21 +1,31 @@
 addEventListener('fetch', e => e.respondWith(handle(e.request)))
 
-const ok = (req,u)=>{
-  const q=u.searchParams
-  return req.method==='OPTIONS'||
-    (req.method==='GET' && u.pathname.endsWith('/info/refs') &&
-      ['git-upload-pack','git-receive-pack'].includes(q.get('service')))||
-    (req.method==='POST'&&u.pathname.endsWith('git-upload-pack')  &&
-      req.headers.get('content-type')==='application/x-git-upload-pack-request')||
-    (req.method==='POST'&&u.pathname.endsWith('git-receive-pack') &&
-      req.headers.get('content-type')==='application/x-git-receive-pack-request')
+const ok = (req, u) => {
+  if (req.method === 'OPTIONS') return true
+  if (!u.pathname.startsWith('/https://github.com')) return false
+
+  let target
+  try {
+    target = new URL(u.pathname.slice(1) + u.search)
+  } catch {
+    return false
+  }
+  if (target.protocol !== 'https:' || target.hostname !== 'github.com') return false
+
+  const q = u.searchParams
+  return (req.method === 'GET' && target.pathname.endsWith('/info/refs') &&
+      ['git-upload-pack', 'git-receive-pack'].includes(q.get('service'))) ||
+    (req.method === 'POST' && target.pathname.endsWith('git-upload-pack') &&
+      req.headers.get('content-type') === 'application/x-git-upload-pack-request') ||
+    (req.method === 'POST' && target.pathname.endsWith('git-receive-pack') &&
+      req.headers.get('content-type') === 'application/x-git-receive-pack-request')
 }
 
 async function handle(req){
   const src=new URL(req.url)
   if(!ok(req,src)) return new Response('Forbidden',{status:403})
 
-  const target='https://'+src.pathname.slice(1)+src.search   // drop leading “/”
+  const target = src.pathname.slice(1) + src.search
 
   if(req.method==='OPTIONS')
     return new Response(null,{status:200,headers:cors(req)})
@@ -38,6 +48,7 @@ const cors=req=>{
     'Access-Control-Allow-Origin': hdr.get('Origin')||'*',
     'Access-Control-Allow-Methods':'GET,POST,OPTIONS',
     'Access-Control-Allow-Headers': hdr.get('Access-Control-Request-Headers')||'*',
+    'Access-Control-Expose-Headers': '*',
     'Vary':'Origin'
   }
 }
