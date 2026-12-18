@@ -156,6 +156,38 @@ const FALLBACK_HTML_TAGS = [
 const FALLBACK_CSS_PROPS = Object.keys(CSS_SMART_DEFAULTS);
 
 const Y_LANGUAGE_SUGGESTIONS = [
+  { label: 'submit @form', insert: 'submit @', kind: 'keyword', detail: 'Submit a form' },
+  { label: 'select @id', insert: 'select @', kind: 'keyword', detail: 'Select the text of an input' },
+  { label: 'function name()', insert: 'function name()', kind: 'keyword', detail: 'Alias for func (reusable action)' },
+  { label: 'on key "Enter" (global)', insert: 'on key "', kind: 'keyword', detail: 'Run code when a key is pressed anywhere' },
+  { label: 'forever', insert: 'forever', kind: 'keyword', detail: 'Loop forever (break out with stop)' },
+  { label: 'play "sound.mp3"', insert: 'play "', kind: 'keyword', detail: 'Play an audio file' },
+  { label: 'var x = timestamp', insert: 'var x = timestamp', kind: 'keyword', detail: 'Current time in milliseconds' },
+  { label: 'var x = random 1 to 10', insert: 'var x = random 1 to ', kind: 'keyword', detail: 'Random whole number in a range' },
+  { label: 'var x = confirm "question"', insert: 'var x = confirm "', kind: 'keyword', detail: 'Ask yes/no and store true or false' },
+  { label: 'confirm "question"', insert: 'confirm "', kind: 'keyword', detail: 'Ask yes/no and show the answer' },
+  { label: 'uncheck @id', insert: 'uncheck @', kind: 'keyword', detail: 'Uncheck a checkbox' },
+  { label: 'check @id', insert: 'check @', kind: 'keyword', detail: 'Check a checkbox' },
+  { label: 'scroll to top / bottom', insert: 'scroll to ', kind: 'keyword', detail: 'Smooth scroll to page top or bottom' },
+  { label: 'go back', insert: 'go back', kind: 'keyword', detail: 'Go back in history' },
+  { label: 'reload', insert: 'reload', kind: 'keyword', detail: 'Reload the page' },
+  { label: 'go to "url"', insert: 'go to "', kind: 'keyword', detail: 'Navigate to a URL' },
+  { label: 'open "url"', insert: 'open "', kind: 'keyword', detail: 'Open a URL in a new tab' },
+  { label: 'set class of @id to', insert: 'set class of @ to ', kind: 'keyword', detail: 'Replace all classes of an element' },
+  { label: 'add item text to @list', insert: 'add item  to @', kind: 'keyword', detail: 'Append a list item to a ul or ol' },
+  { label: 'insert html after @id', insert: 'insert  after @', kind: 'keyword', detail: 'Insert HTML right after an element' },
+  { label: 'insert html before @id', insert: 'insert  before @', kind: 'keyword', detail: 'Insert HTML right before an element' },
+  { label: 'prepend text to @id', insert: 'prepend  to @', kind: 'keyword', detail: 'Insert HTML at the start of an element' },
+  { label: 'remove @id', insert: 'remove @', kind: 'keyword', detail: 'Delete an element from the page' },
+  { label: 'var x = attr name of @id', insert: 'var x = attr name of @', kind: 'keyword', detail: 'Read an HTML attribute' },
+  { label: 'remove attr name from @id', insert: 'remove attr name from @', kind: 'keyword', detail: 'Remove an HTML attribute' },
+  { label: 'set attr name of @id to', insert: 'set attr name of @ to ', kind: 'keyword', detail: 'Set any HTML attribute' },
+  { label: 'set href of @id to', insert: 'set href of @ to ', kind: 'keyword', detail: 'Change a link target' },
+  { label: 'set src of @id to', insert: 'set src of @ to ', kind: 'keyword', detail: 'Change an image or media source' },
+  { label: 'set placeholder of @id to', insert: 'set placeholder of @ to ', kind: 'keyword', detail: 'Change an input placeholder' },
+  { label: 'set html of @id to', insert: 'set html of @ to ', kind: 'keyword', detail: 'Set raw HTML of an element' },
+  { label: 'set fg to color', insert: 'set fg to ', kind: 'keyword', detail: 'Change the page text color' },
+  { label: 'set bg to color', insert: 'set bg to ', kind: 'keyword', detail: 'Change the page background color' },
   { label: 'on quit', insert: 'on quit', kind: 'keyword', detail: 'Run code when closing or leaving the page' },
   { label: 'delete cookie "name"', insert: 'delete cookie ""', kind: 'keyword', detail: 'Delete a cookie' },
   { label: 'var x = load cookie "name"', insert: 'var x = load cookie ""', kind: 'keyword', detail: 'Read a cookie value' },
@@ -2069,6 +2101,233 @@ function restructureYToJS(source) {
       continue;
     }
 
+
+    const setBgMatch = text.match(/^set\s+bg\s+to\s+(.+)$/);
+    if (setBgMatch) {
+      const m = setBgMatch;
+      output.push(`${pad}document.body.style.background = ${expandRefs(m[1])};`);
+      continue;
+    }
+
+    const setFgMatch = text.match(/^set\s+fg\s+to\s+(.+)$/);
+    if (setFgMatch) {
+      const m = setFgMatch;
+      output.push(`${pad}document.body.style.color = ${expandRefs(m[1])};`);
+      continue;
+    }
+
+    const setHtmlMatch = text.match(/^set\s+html\s+of\s+@([a-zA-Z0-9_-]+)\s+to\s+(.+)$/);
+    if (setHtmlMatch) {
+      const m = setHtmlMatch;
+      output.push(`${pad}document.getElementById("${m[1]}").innerHTML = ${expandRefs(m[2])};`);
+      continue;
+    }
+
+    const setPlaceholderMatch = text.match(/^set\s+placeholder\s+of\s+@([a-zA-Z0-9_-]+)\s+to\s+(.+)$/);
+    if (setPlaceholderMatch) {
+      const m = setPlaceholderMatch;
+      output.push(`${pad}document.getElementById("${m[1]}").placeholder = ${expandRefs(m[2])};`);
+      continue;
+    }
+
+    const setSrcMatch = text.match(/^set\s+src\s+of\s+@([a-zA-Z0-9_-]+)\s+to\s+(.+)$/);
+    if (setSrcMatch) {
+      const m = setSrcMatch;
+      output.push(`${pad}document.getElementById("${m[1]}").src = ${expandRefs(m[2])};`);
+      continue;
+    }
+
+    const setHrefMatch = text.match(/^set\s+href\s+of\s+@([a-zA-Z0-9_-]+)\s+to\s+(.+)$/);
+    if (setHrefMatch) {
+      const m = setHrefMatch;
+      output.push(`${pad}document.getElementById("${m[1]}").href = ${expandRefs(m[2])};`);
+      continue;
+    }
+
+    const setAttrMatch = text.match(/^set\s+attr\s+([a-zA-Z][a-zA-Z0-9-]*)\s+of\s+@([a-zA-Z0-9_-]+)\s+to\s+(.+)$/);
+    if (setAttrMatch) {
+      const m = setAttrMatch;
+      output.push(`${pad}document.getElementById("${m[2]}").setAttribute("${m[1]}", ${expandRefs(m[3])});`);
+      continue;
+    }
+
+    const removeAttrMatch = text.match(/^remove\s+attr\s+([a-zA-Z][a-zA-Z0-9-]*)\s+from\s+@([a-zA-Z0-9_-]+)$/);
+    if (removeAttrMatch) {
+      const m = removeAttrMatch;
+      output.push(`${pad}document.getElementById("${m[2]}").removeAttribute("${m[1]}");`);
+      continue;
+    }
+
+    const varAttrMatch = text.match(/^var\s+([a-zA-Z0-9_$]+)\s*=\s*attr\s+([a-zA-Z][a-zA-Z0-9-]*)\s+of\s+@([a-zA-Z0-9_-]+)$/);
+    if (varAttrMatch) {
+      const m = varAttrMatch;
+      output.push(`${pad}let ${m[1]} = document.getElementById("${m[3]}").getAttribute("${m[2]}");`);
+      continue;
+    }
+
+    const removeElMatch = text.match(/^remove\s+@([a-zA-Z0-9_-]+)$/);
+    if (removeElMatch) {
+      const m = removeElMatch;
+      output.push(`${pad}document.getElementById("${m[1]}").remove();`);
+      continue;
+    }
+
+    const prependMatch = text.match(/^prepend\s+(.+)\s+to\s+@([a-zA-Z0-9_-]+)$/);
+    if (prependMatch) {
+      const m = prependMatch;
+      output.push(`${pad}document.getElementById("${m[2]}").insertAdjacentHTML("afterbegin", ${expandRefs(m[1])});`);
+      continue;
+    }
+
+    const insertBeforeMatch = text.match(/^insert\s+(.+)\s+before\s+@([a-zA-Z0-9_-]+)$/);
+    if (insertBeforeMatch) {
+      const m = insertBeforeMatch;
+      output.push(`${pad}document.getElementById("${m[2]}").insertAdjacentHTML("beforebegin", ${expandRefs(m[1])});`);
+      continue;
+    }
+
+    const insertAfterMatch = text.match(/^insert\s+(.+)\s+after\s+@([a-zA-Z0-9_-]+)$/);
+    if (insertAfterMatch) {
+      const m = insertAfterMatch;
+      output.push(`${pad}document.getElementById("${m[2]}").insertAdjacentHTML("afterend", ${expandRefs(m[1])});`);
+      continue;
+    }
+
+    const addItemMatch = text.match(/^add\s+item\s+(.+)\s+to\s+@([a-zA-Z0-9_-]+)$/);
+    if (addItemMatch) {
+      const m = addItemMatch;
+      output.push(`${pad}document.getElementById("${m[2]}").insertAdjacentHTML("beforeend", "<li>" + ${expandRefs(m[1])} + "</li>");`);
+      continue;
+    }
+
+    const setClassMatch = text.match(/^set\s+class\s+of\s+@([a-zA-Z0-9_-]+)\s+to\s+(.+)$/);
+    if (setClassMatch) {
+      const m = setClassMatch;
+      output.push(`${pad}document.getElementById("${m[1]}").className = ${expandRefs(m[2])};`);
+      continue;
+    }
+
+    const openUrlMatch = text.match(/^open\s+(.+)$/);
+    if (openUrlMatch) {
+      const m = openUrlMatch;
+      output.push(`${pad}window.open(${quoteOf(m[1])}, "_blank");`);
+      continue;
+    }
+
+    const goToMatch = text.match(/^go\s+to\s+(.+)$/);
+    if (goToMatch) {
+      const m = goToMatch;
+      output.push(`${pad}window.location.href = ${quoteOf(m[1])};`);
+      continue;
+    }
+
+    const reloadPageMatch = text.match(/^reload$/);
+    if (reloadPageMatch) {
+      const m = reloadPageMatch;
+      output.push(`${pad}location.reload();`);
+      continue;
+    }
+
+    const goBackMatch = text.match(/^go\s+back$/);
+    if (goBackMatch) {
+      const m = goBackMatch;
+      output.push(`${pad}history.back();`);
+      continue;
+    }
+
+    const scrollEdgeMatch = text.match(/^scroll\s+to\s+(top|bottom)$/);
+    if (scrollEdgeMatch) {
+      const m = scrollEdgeMatch;
+      output.push(`${pad}window.scrollTo({ top: m[1] === "top" ? 0 : document.body.scrollHeight, behavior: "smooth" });`);
+      continue;
+    }
+
+    const checkElMatch = text.match(/^check\s+@([a-zA-Z0-9_-]+)$/);
+    if (checkElMatch) {
+      const m = checkElMatch;
+      output.push(`${pad}document.getElementById("${m[1]}").checked = true;`);
+      continue;
+    }
+
+    const uncheckElMatch = text.match(/^uncheck\s+@([a-zA-Z0-9_-]+)$/);
+    if (uncheckElMatch) {
+      const m = uncheckElMatch;
+      output.push(`${pad}document.getElementById("${m[1]}").checked = false;`);
+      continue;
+    }
+
+    const confirmSayMatch = text.match(/^confirm\s+(.+)$/);
+    if (confirmSayMatch) {
+      const m = confirmSayMatch;
+      output.push(`${pad}alert(confirm(${expandRefs(m[1])}));`);
+      continue;
+    }
+
+    const varConfirmMatch = text.match(/^var\s+([a-zA-Z0-9_$]+)\s*=\s*confirm\s+(.+)$/);
+    if (varConfirmMatch) {
+      const m = varConfirmMatch;
+      output.push(`${pad}let ${m[1]} = confirm(${expandRefs(m[2])});`);
+      continue;
+    }
+
+    const varRandomMatch = text.match(/^var\s+([a-zA-Z0-9_$]+)\s*=\s*random\s+(.+?)\s+to\s+(.+)$/);
+    if (varRandomMatch) {
+      const m = varRandomMatch;
+      output.push(`${pad}let ${m[1]} = Math.floor(Math.random() * (${m[3]} - ${m[2]} + 1)) + ${m[2]};`);
+      continue;
+    }
+
+    const varTimestampMatch = text.match(/^var\s+([a-zA-Z0-9_$]+)\s*=\s*timestamp$/);
+    if (varTimestampMatch) {
+      const m = varTimestampMatch;
+      output.push(`${pad}let ${m[1]} = Date.now();`);
+      continue;
+    }
+
+    const playSoundMatch = text.match(/^play\s+(.+)$/);
+    if (playSoundMatch) {
+      const m = playSoundMatch;
+      output.push(`${pad}new Audio(${quoteOf(m[1])}).play();`);
+      continue;
+    }
+
+    const foreverMatch = text.match(/^forever$/);
+    if (foreverMatch) {
+      const m = foreverMatch;
+      output.push(`${pad}while (true) {`);
+      blockStack.push({ indent, closer: '}' });
+      continue;
+    }
+
+    const onKeyGlobalMatch = text.match(/^on\s+key\s+("[^"]+"|'[^']+')$/);
+    if (onKeyGlobalMatch) {
+      const m = onKeyGlobalMatch;
+      output.push(`${pad}window.addEventListener('keydown', (event) => { if (event.key !== ${m[1]}) return;`);
+      blockStack.push({ indent, closer: '});' });
+      continue;
+    }
+
+    const functionAliasMatch = text.match(/^function\s+([a-zA-Z0-9_$]+)\s*\(([^)]*)\)$/);
+    if (functionAliasMatch) {
+      const m = functionAliasMatch;
+      output.push(`${pad}function ${m[1]}(${m[2]}) {`);
+      blockStack.push({ indent, closer: '}' });
+      continue;
+    }
+
+    const selectElMatch = text.match(/^select\s+@([a-zA-Z0-9_-]+)$/);
+    if (selectElMatch) {
+      const m = selectElMatch;
+      output.push(`${pad}document.getElementById("${m[1]}").select();`);
+      continue;
+    }
+
+    const submitFormMatch = text.match(/^submit\s+@([a-zA-Z0-9_-]+)$/);
+    if (submitFormMatch) {
+      const m = submitFormMatch;
+      output.push(`${pad}document.getElementById("${m[1]}").requestSubmit();`);
+      continue;
+    }
 
     const tryMatch = text.match(/^try$/);
     if (tryMatch) {
