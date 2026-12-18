@@ -139,6 +139,8 @@ const DOC_LINK_MAP = {
   'ui-language.md': 'ui-language',
   'docs/y-language.md': 'y-language',
   'y-language.md': 'y-language',
+  'docs/language-catalog.md': 'language-catalog',
+  'language-catalog.md': 'language-catalog',
   'docs/examples.md': 'examples',
   'examples.md': 'examples',
   'docs/compiler.md': 'compiler',
@@ -3223,10 +3225,316 @@ function docsIndexHtml() {
   `;
 }
 
+function languageCatalogHtml() {
+  // Inspect the loaded compiler so the reference cannot drift from app.js.
+  const source = restructureYToJS.toString();
+  const lineStarts = [0];
+  for (let i = 0; i < source.length; i++) {
+    if (source[i] === '\n') lineStarts.push(i + 1);
+  }
+  const lineOf = (position) => {
+    let low = 0;
+    let high = lineStarts.length - 1;
+    while (low < high) {
+      const middle = (low + high + 1) >> 1;
+      if (lineStarts[middle] <= position) low = middle;
+      else high = middle - 1;
+    }
+    return low;
+  };
+
+  const rules = [];
+  let match;
+  const matchPattern = /const (\w+) = text\.match\((\/(?:\\.|[^\/\\])+\/)\);/g;
+  while ((match = matchPattern.exec(source))) {
+    rules.push({
+      position: match.index,
+      kind: 'regex',
+      name: match[1].replace(/Match$/, ''),
+      pattern: match[2].slice(1, -1)
+    });
+  }
+  const expectedRegexRules = (source.match(/\btext\.match\(/g) || []).length;
+  if (rules.length !== expectedRegexRules) {
+    return '<p class="docs-quote">The live language catalog could not read every compiler rule from <code>app.js</code>.</p>';
+  }
+  const literalPattern = /text === '([^']+)'/g;
+  while ((match = literalPattern.exec(source))) {
+    rules.push({ position: match.index, kind: 'literal', name: match[1], pattern: match[1] });
+  }
+  const commentPosition = source.indexOf("text.startsWith('//')");
+  if (commentPosition >= 0) {
+    rules.push({ position: commentPosition, kind: 'comment', name: 'comment', pattern: '// …' });
+  }
+  rules.sort((a, b) => a.position - b.position);
+
+  const entries = [];
+  for (const rule of rules) {
+    const previous = entries[entries.length - 1];
+    if (previous && rule.kind === 'literal' && previous.kind === 'literal' &&
+        lineOf(rule.position) === lineOf(previous.position)) {
+      previous.aliases.push(rule.pattern);
+    } else {
+      entries.push({
+        ...rule,
+        aliases: rule.kind === 'literal' ? [rule.pattern] : []
+      });
+    }
+  }
+  for (const entry of entries) {
+    if (entry.kind === 'literal') entry.name = entry.aliases.join(' / ');
+  }
+  const expectedLiteralRules = (source.match(/text === '/g) || []).length;
+  if (entries.reduce((count, entry) => count + entry.aliases.length, 0) !== expectedLiteralRules) {
+    return '<p class="docs-quote">The live language catalog could not read every literal compiler rule from <code>app.js</code>.</p>';
+  }
+
+  const exampleFromPattern = (pattern) => {
+    const input = pattern.replace(/^\^/, '').replace(/\$$/, '');
+    let output = '';
+    const push = (value) => {
+      if (!value || (value === ' ' && (!output || output.endsWith(' ')))) return;
+      output += value;
+    };
+    const walk = (text) => {
+      let index = 0;
+      while (index < text.length) {
+        const rest = text.slice(index);
+        let token;
+        if ((token = rest.match(/^\\s\+/))) { push(' '); index += token[0].length; continue; }
+        if ((token = rest.match(/^\\s\*/))) { index += token[0].length; continue; }
+        if ((token = rest.match(/^\\s/))) { push(' '); index += token[0].length; continue; }
+        if ((token = rest.match(/^\\(.)/))) { push(token[1]); index += token[0].length; continue; }
+        if (text[index] === '(') {
+          let cursor = index + 1;
+          let depth = 1;
+          while (cursor < text.length && depth > 0) {
+            if (text[cursor] === '(') depth++;
+            else if (text[cursor] === ')') depth--;
+            cursor++;
+          }
+          let inner = text.slice(index + 1, cursor - 1);
+          if (inner.startsWith('?:')) inner = inner.slice(2);
+          let nestedDepth = 0;
+          let branch = '';
+          for (const character of inner) {
+            if (character === '(') nestedDepth++;
+            else if (character === ')') nestedDepth--;
+            else if (character === '|' && nestedDepth === 0) break;
+            branch += character;
+          }
+          walk(branch);
+          index = cursor + (text[cursor] === '?' ? 1 : 0);
+          continue;
+        }
+        if ((token = rest.match(/^"\[\^"\]\+"/))) { push('"text"'); index += token[0].length; continue; }
+        if ((token = rest.match(/^'\[\^'\]+'/))) { push("'text'"); index += token[0].length; continue; }
+        if ((token = rest.match(/^\[(?:\^)?[^\]]*\]\+?/))) {
+          const characterClass = token[0];
+          if (characterClass === '[^\\s]+') push('value');
+          else if (characterClass.includes('$') || characterClass.includes('a-z')) {
+            push(output.endsWith('@') ? 'id' : 'x');
+          } else push('value');
+          index += token[0].length;
+          continue;
+        }
+        if ((token = rest.match(/^\.\+?/))) { push('value'); index += token[0].length; continue; }
+        if ('+*?'.includes(text[index])) { index++; continue; }
+        push(text[index]);
+        index++;
+      }
+    };
+    walk(input);
+    return output.trim();
+  };
+
+  const examples = {
+    setBg: 'set bg to "#0c100e"',
+    setFg: 'set fg to "#f3faf5"',
+    setStyle: 'set style color of @box to "red"',
+    append: 'append "Hi" to @box',
+    prepend: 'prepend "<b>Hi</b>" to @box',
+    insertBefore: 'insert "<hr>" before @box',
+    insertAfter: 'insert "<hr>" after @box',
+    addItem: 'add item "Milk" to @list',
+    addOption: 'add option "Choice 1" to @select',
+    copyText: 'copy "Hello"',
+    setPageTitle: 'set title to "My Page"',
+    log: 'log "Hello"',
+    say: 'say "Hi!"',
+    ask: 'ask "Your name?"',
+    warnMsg: 'warn "Careful"',
+    errorMsg: 'error "Broken"',
+    confirmSay: 'confirm "Really?"',
+    varAsk: 'var x = ask "Your name?"',
+    varConfirm: 'var x = confirm "Continue?"',
+    varRandom: 'var x = random 1 to 10',
+    varSplit: 'var x = split "a,b" by ","',
+    varReplace: 'var x = replace "old" in "text" with "new"',
+    openUrl: 'open "https://example.com"',
+    goTo: 'go to "https://example.com"',
+    fetchUrl: 'fetch "https://api.example.com"',
+    postJson: 'post {"a": 1} to "https://api.example.com"',
+    downloadFile: 'download "notes.txt" with "hello"',
+    playSound: 'play "sound.mp3"',
+    wait: 'wait 1000',
+    every: 'every 1000',
+    repeat: 'repeat 10',
+    forIn: 'for item in list',
+    func: 'func name()',
+    functionAlias: 'function name()',
+    catch: 'catch err',
+    once: 'once click @id',
+    onKey: 'on key "Enter" @id',
+    onKeyGlobal: 'on key "Enter"',
+    scrollBy: 'scroll @box by 100 200',
+    setAttr: 'set attr href of @link to "https://example.com"',
+    removeAttr: 'remove attr href from @link',
+    toggleAttr: 'toggle attr disabled on @button',
+    varAttr: 'var x = attr href of @link',
+    saveLocal: 'save local "key" as x',
+    loadLocal: 'var x = load local "key"',
+    delLocal: 'delete local "key"',
+    saveSession: 'save session "key" as x',
+    loadSession: 'var x = load session "key"',
+    delSession: 'delete session "key"',
+    saveCookie: 'save cookie "key" as x',
+    loadCookie: 'var x = load cookie "key"',
+    delCookie: 'delete cookie "key"'
+  };
+
+  for (const entry of entries) {
+    if (entry.kind === 'comment') entry.example = '// comment';
+    else if (entry.kind === 'literal') entry.example = entry.aliases[0];
+    else {
+      let example = examples[entry.name] || exampleFromPattern(entry.pattern);
+      example = example.replace(/^on x @/, 'on click @').replace(/^once x @/, 'once click @');
+      try {
+        if (!new RegExp(entry.pattern).test(example)) example = exampleFromPattern(entry.pattern);
+      } catch {
+        example = exampleFromPattern(entry.pattern);
+      }
+      entry.example = example;
+    }
+  }
+  const matchesRule = (entry, example) => {
+    if (entry.kind === 'comment') return example.startsWith('//');
+    if (entry.kind === 'literal') return entry.aliases.includes(example);
+    try { return new RegExp(entry.pattern).test(example); } catch { return false; }
+  };
+  const invalidExample = entries.find((entry) =>
+    entries.find(candidate => matchesRule(candidate, entry.example)) !== entry
+  );
+  if (invalidExample) {
+    return `<p class="docs-quote">The live language catalog could not generate a valid example for <code>${escapeHtml(invalidExample.example)}</code>.</p>`;
+  }
+
+  const categories = [
+    ['Comments', /^\/\//],
+    ['Storage', /^(?:var \S+ = )?(?:save|load|delete) (?:local|session|cookie) /],
+    ['Events', /^(?:on |once |when )/],
+    ['Conditions', /^(?:if |else)/],
+    ['Loops & timing', /^(?:repeat |for |each |while |until |forever|every |wait )/],
+    ['Functions & flow', /^(?:func |function |return|stop|skip|try|catch )/],
+    ['Output & dialogs', /^(?:(?:var \S+ = )?(?:log|say|ask|warn|error|confirm|copy) |print|clear console)/],
+    ['Navigation & browser', /^(?:open |go to|go back|reload|scroll |fullscreen|exit fullscreen|download |fetch |post |play |set title)/],
+    ['DOM – visibility & focus', /^(?:show |hide |toggle @|focus |clear @|enable |disable |select |remove @|center |check |uncheck |submit )/],
+    ['DOM – attributes', /^(?:set attr|remove attr|toggle attr|var \S+ = attr)/],
+    ['DOM – classes', /^(?:add class|remove class|toggle class|set class)/],
+    ['DOM – content', /^(?:set (?:text|value|html|placeholder|src|href|id|min|max|step) |append |prepend |insert |add item|add option|var \S+ = (?:text|value|html) of )/],
+    ['DOM – style', /^(?:set (?:bg|fg|color|width|height|opacity|radius|font size|style) |rotate )/],
+    ['Lists & strings', /^(?:var \S+ = (?:count|length|first|last|random item|upper|lower|trim|split|replace))/],
+    ['Math & time', /^(?:var \S+ = (?:round|floor|ceil|abs|random|timestamp|time string|date string))/],
+    ['Variables & values', /^var /],
+    ['Misc', /./]
+  ];
+  const grouped = new Map();
+  for (const entry of entries) {
+    const category = categories.find(([, pattern]) => pattern.test(entry.example))?.[0] || 'Misc';
+    if (!grouped.has(category)) grouped.set(category, []);
+    grouped.get(category).push(entry);
+  }
+
+  const suggestionPattern = (insert) => {
+    let pattern = insert.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    pattern = pattern.replace(/"[^"]*"/g, '"[^"]*"');
+    pattern = pattern.replace(/'[^']*'/g, "'[^']*'");
+    pattern = pattern.replace(/@/g, '@[a-zA-Z0-9_-]*');
+    pattern = pattern.replace(/\bname\b/g, '[a-zA-Z0-9_$-]+');
+    pattern = pattern.replace(/\b\d+\b/g, '\\d+');
+    pattern = pattern.replace(/\s\s+/g, '.+?');
+    pattern = pattern.replace(/\s+/g, '\\s+');
+    try { return new RegExp('^' + pattern); } catch { return null; }
+  };
+  const suggestions = Y_LANGUAGE_SUGGESTIONS.map(suggestion => ({
+    ...suggestion,
+    pattern: suggestionPattern(suggestion.insert)
+  }));
+  const suggestionFor = (example) => {
+    let best = null;
+    for (const suggestion of suggestions) {
+      if (!suggestion.pattern?.test(example)) continue;
+      if (!best || suggestion.insert.length > best.insert.length ||
+          (suggestion.insert.length === best.insert.length &&
+            suggestion.pattern.source.length > best.pattern.source.length)) {
+        best = suggestion;
+      }
+    }
+    return best;
+  };
+
+  const renderCellCode = (value) => `<code>${escapeHtml(value).replace(/\n/g, '<br>')}</code>`;
+  const sections = [];
+  for (const [category] of categories) {
+    const groupedEntries = grouped.get(category);
+    if (!groupedEntries?.length) continue;
+    const rows = groupedEntries.map((entry) => {
+      const compiled = restructureYToJS(entry.example);
+      const suggestion = suggestionFor(entry.example);
+      const autocomplete = suggestion
+        ? `${renderCellCode(suggestion.label)}<br>${escapeHtml(suggestion.detail)}`
+        : '—';
+      return `<tr><td>${renderCellCode(entry.example)}</td><td>${renderCellCode(compiled)}</td><td>${autocomplete}</td></tr>`;
+    }).join('');
+    sections.push(`
+      <h2>${escapeHtml(category)}</h2>
+      <div class="docs-table-wrap">
+        <table class="docs-table">
+          <thead><tr><th>ytea syntax</th><th>Compiled JavaScript</th><th>Autocomplete entry</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>
+    `);
+  }
+  const autocompleteRows = suggestions.map((suggestion) => `
+    <tr>
+      <td>${renderCellCode(suggestion.label)}</td>
+      <td>${renderCellCode(suggestion.insert)}</td>
+      <td>${escapeHtml(suggestion.detail)}</td>
+    </tr>
+  `).join('');
+
+  return `
+    <p>This live reference is built from the compiler rules and autocomplete entries currently loaded from <code>app.js</code>. Each JavaScript example is produced by the same <code>restructureYToJS()</code> function used to compile projects.</p>
+    <p><strong>${entries.length} compiler rules · ${suggestions.length} autocomplete entries</strong></p>
+    ${sections.join('')}
+    <h2>All autocomplete entries</h2>
+    <div class="docs-table-wrap">
+      <table class="docs-table">
+        <thead><tr><th>Label</th><th>Inserted text</th><th>Description</th></tr></thead>
+        <tbody>${autocompleteRows}</tbody>
+      </table>
+    </div>
+  `;
+}
+
 function docsPageHtml(pageId) {
   const page = typeof DOC_PAGES !== 'undefined' ? DOC_PAGES[pageId] : null;
   if (!page) {
     return `${docsNavBar('index')}<h1>Missing page</h1><p>Unknown doc id <code>${escapeHtml(pageId)}</code>.</p>`;
+  }
+  if (pageId === 'language-catalog') {
+    return `${docsNavBar(pageId)}<div class="docs-article">${languageCatalogHtml()}</div>`;
   }
   return `${docsNavBar(pageId)}<div class="docs-article">${renderMarkdown(page.markdown)}</div>`;
 }

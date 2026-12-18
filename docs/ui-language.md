@@ -24,7 +24,7 @@ tag(id="box" class="card") "Hello"
 
 ### Void tags
 
-Tags that cannot have children (`img`, `input`, `br`, `hr`, …) still accept indented `.styles()`:
+Tags that cannot have children (`img`, `input`, `br`, `hr`, …) still accept indented CSS modifiers:
 
 ```ytea
 img(src="photo.jpg" alt="A photo")
@@ -65,7 +65,7 @@ div(id="hero")
 
 Rules:
 
-- Name = **real CSS property** (`background-color`, `align-items`, `font-size`, …).
+- Use the **real CSS property name** (`background-color`, `align-items`, `font-size`, …); the compiler passes it through to CSS rather than enforcing a property whitelist.
 - Value = whatever CSS accepts (`16px`, `#3ecf6a`, `center`, `1fr 1fr`, …).
 - Compiles to inline `style="…"`.
 

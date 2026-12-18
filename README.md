@@ -71,7 +71,7 @@ on click @go
 |-----|----------------|
 | [docs/ui-language.md](docs/ui-language.md) | `#UI//` tags, attributes, CSS modifiers, centering |
 | [docs/y-language.md](docs/y-language.md) | Full `#Y//` reference (events, loops, helpers) |
-| [docs/language-catalog.md](docs/language-catalog.md) | Auto-generated reference of every `#Y//` rule and its JavaScript output |
+| [docs/language-catalog.md](docs/language-catalog.md) | Live `#Y//` compiler and autocomplete reference in the app |
 | [docs/examples.md](docs/examples.md) | Copy-paste patterns |
 | [docs/compiler.md](docs/compiler.md) | How compile / preview / export work |
 | [docs/cheatsheet.md](docs/cheatsheet.md) | One-page cheat sheet |
@@ -160,7 +160,7 @@ git push origin main
 
 For a non-fast-forward push, add `--force`, for example `git push --force origin main` or `git push origin main --force`. Force-pushing rewrites the remote branch history, so use it only when that is intended.
 
-Supported commands: `git init`, `git clone <url>`, `git status`, `git add <file|.>`, `git commit -m "<message>"`, `git log`, `git branch [name]`, `git branch -d <name>`, `git checkout <branch>`, `git checkout -b <branch>`, `git diff`, `git reset --hard`, `git remote add <name> <url>`, `git remote -v`, `git push [--force] [remote] [branch]`, `git pull [remote] [branch]`, `git proxy [set <url>|reset]`, and `git config http.proxy [url]`. `git proxy` and `git config http.proxy` show the active proxy; the default is `https://isomorphic-git.org`. Git identity and the PAT are configured with `git config user.name`, `git config user.email`, and `git config github.token`; identity can be read back with `git config user.name` or `git config user.email`, while token readback is redacted. Clear the PAT with `git config --unset github.token`.
+Supported commands: `git init`, `git clone <url>`, `git status`, `git add <file|.>`, `git commit -m "<message>"`, `git log`, `git branch [-l|--list]`, `git branch --show-current`, `git branch <name>`, `git branch -d <name>`, `git checkout <branch>`, `git checkout -b <branch>`, `git diff`, `git reset --hard`, `git remote add <name> <url>`, `git remote -v`, `git push [--force] [remote] [branch]`, `git pull [remote] [branch]`, `git proxy [set <url>|reset]`, and `git config http.proxy [url]`. `git proxy` and `git config http.proxy` show the active proxy; the default is `https://isomorphic-git.org`. Git identity and the PAT are configured with `git config user.name`, `git config user.email`, and `git config github.token`; identity can be read back with `git config user.name` or `git config user.email`, while token readback is redacted. Clear the PAT with `git config --unset github.token`.
 
 The PAT, identity, and proxy URL are stored in browser `localStorage` under `ytea_git_config`, separate from workspace data; anyone with access to this browser profile can read them. Before a Git operation replaces workspace contents, ytea saves a timestamped recovery snapshot under `ytea_pure_workspaces_v4_backup`. Remote HTTP requests use the configured proxy.
 

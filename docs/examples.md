@@ -98,7 +98,7 @@ div
 func greet()
   var n = value of @name
   if n == ""
-    n = ask "Your name?"
+    n = prompt("Your name?")
   set text of @out to "Hello, " + n
   clear @name
   focus @name
@@ -125,11 +125,9 @@ on click @start
   every 1000
     ticks += 1
     set text of @status to "Tick " + ticks
-    if ticks >= 5
-      stop
 ```
 
-> Note: `stop` only breaks a `repeat` / `for` / `while` / `until` loop. To cancel `every`, keep the interval id in a `var` and use real JS `clearInterval(id)` (escape hatch), or reload the preview.
+> Note: `stop` only breaks a `repeat` / `for` / `while` / `until` loop; it cannot cancel an `every` interval. To cancel an interval, keep the id returned by `setInterval()` and use real JavaScript `clearInterval(id)` (escape hatch), or reload the preview.
 
 Safer interval pattern with JS escape hatch:
 
@@ -142,11 +140,7 @@ on click @start
   if timer != null
     clearInterval(timer)
   ticks = 0
-  timer = setInterval(() => {
-    ticks += 1
-    @status.textContent = "Tick " + ticks
-    if (ticks >= 5) clearInterval(timer)
-  }, 1000)
+  timer = setInterval(() => { ticks += 1; @status.textContent = "Tick " + ticks; if (ticks >= 5) clearInterval(timer); }, 1000)
 ```
 
 ---

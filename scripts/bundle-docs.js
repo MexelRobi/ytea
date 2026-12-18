@@ -8,7 +8,7 @@ const pages = [
   { id: 'readme', title: 'README', file: 'README.md', blurb: 'Overview, quick start, centering gotcha' },
   { id: 'ui-language', title: '#UI// language', file: 'docs/ui-language.md', blurb: 'Tags, CSS modifiers, nesting, centering' },
   { id: 'y-language', title: '#Y// language', file: 'docs/y-language.md', blurb: 'Events, loops, helpers, full reference' },
-  { id: 'language-catalog', title: 'Language catalog', file: 'docs/language-catalog.md', blurb: 'Auto-generated: every #Y// rule and its compiled JS', wide: true },
+  { id: 'language-catalog', title: 'Language catalog', file: 'docs/language-catalog.md', blurb: 'Live compiler rules and JavaScript output from app.js', wide: true },
   { id: 'examples', title: 'Examples', file: 'docs/examples.md', blurb: 'Copy-paste patterns' },
   { id: 'compiler', title: 'Compiler', file: 'docs/compiler.md', blurb: 'Compile, preview, export, storage' },
   { id: 'cheatsheet', title: 'Cheat sheet', file: 'docs/cheatsheet.md', blurb: 'One-page reference' }

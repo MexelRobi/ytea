@@ -96,7 +96,7 @@ var x = ask "…"
 |-----|--------|
 | `Ctrl/Cmd+S` | Compile |
 | `Ctrl/Cmd+Enter` | Run |
-| `Ctrl+Space` | Autocomplete |
+| `Ctrl/Cmd+Space` | Autocomplete |
 | `Tab` / `Enter` | Accept hint |
 
 ## Docs map

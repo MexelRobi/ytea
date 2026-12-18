@@ -20,7 +20,7 @@ var items = [1, 2, 3]
 func greet(who)
   log "Hello " + who
 
-greet("Bubi")
+greet("World")
 ```
 
 | ytea | JavaScript |
@@ -52,7 +52,7 @@ log value of @email
 
 ## Events
 
-Indented lines under an event run when it fires. Inside handlers you get `event`.
+Indented lines under a DOM event run when it fires; those event handlers expose `event`. Page-ready and timer blocks are callbacks, not DOM event handlers.
 
 ```ytea
 on click @go
@@ -96,7 +96,7 @@ Aliases for page ready: `on load`, `when ready`, `when load`.
 | `once EVENT @id` | listener with `{ once: true }` |
 | `on load` | `DOMContentLoaded` on `window` |
 
-Any DOM event name works (`click`, `dblclick`, `focus`, `blur`, `scroll`, …).
+Any DOM event name can be used (`click`, `dblclick`, `focus`, `blur`, `scroll`, …).
 
 ---
 
