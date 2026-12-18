@@ -910,7 +910,6 @@ body {
   overflow-y: auto;
   user-select: text;
   line-height: 1.65;
-  max-width: 820px;
   width: 100%;
 }
 
@@ -1420,4 +1419,24 @@ body {
 @keyframes modalIn {
   from { transform: scale(0.95); opacity: 0; }
   to { transform: scale(1); opacity: 1; }
+}
+
+/* Wide docs pages (e.g. language catalog) use the full editor width */
+.readme-container.wide {
+  max-width: none;
+  padding: 28px 32px 48px;
+}
+
+.readme-container.wide .docs-table {
+  table-layout: fixed;
+  font-size: 12.5px;
+}
+
+.readme-container.wide .docs-table td {
+  word-break: break-word;
+}
+
+.readme-container.wide .docs-table td:first-child {
+  white-space: nowrap;
+  width: 1%;
 }

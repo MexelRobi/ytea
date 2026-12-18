@@ -3254,6 +3254,7 @@ function openReadmeView(view = 'readme', options = {}) {
 
   if (docsView === 'index') {
     root.innerHTML = docsIndexHtml();
+    root.classList.remove('wide');
     title = 'Docs';
     crumb = 'ytea › README › Docs';
   } else {
@@ -3261,6 +3262,7 @@ function openReadmeView(view = 'readme', options = {}) {
     docsView = pageId;
     root.innerHTML = docsPageHtml(pageId);
     const page = (typeof DOC_PAGES !== 'undefined') ? DOC_PAGES[pageId] : null;
+    root.classList.toggle('wide', !!(page && page.wide));
     title = page ? page.title : 'README';
     crumb = pageId === 'readme' ? 'ytea › README' : `ytea › README › Docs › ${title}`;
   }
