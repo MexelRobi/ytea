@@ -129,3 +129,13 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+    # Keep docs/language-catalog.md in sync with app.js (best effort).
+    try:
+        import subprocess
+        subprocess.run(
+            ["node", str(Path(__file__).resolve().parent / "scripts" / "gen_catalog.js")],
+            check=False,
+        )
+    except Exception:
+        pass
