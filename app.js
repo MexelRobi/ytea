@@ -156,6 +156,45 @@ const FALLBACK_HTML_TAGS = [
 const FALLBACK_CSS_PROPS = Object.keys(CSS_SMART_DEFAULTS);
 
 const Y_LANGUAGE_SUGGESTIONS = [
+  { label: 'error message', insert: 'error ', kind: 'keyword', detail: 'Print a console error' },
+  { label: 'warn message', insert: 'warn ', kind: 'keyword', detail: 'Print a console warning' },
+  { label: 'clear console', insert: 'clear console', kind: 'keyword', detail: 'Clear the browser console' },
+  { label: 'exit fullscreen', insert: 'exit fullscreen', kind: 'keyword', detail: 'Leave fullscreen mode' },
+  { label: 'fullscreen', insert: 'fullscreen', kind: 'keyword', detail: 'Enter fullscreen mode' },
+  { label: 'print', insert: 'print', kind: 'keyword', detail: 'Open the print dialog' },
+  { label: 'add option "x" to @select', insert: 'add option "" to @', kind: 'keyword', detail: 'Add an option to a select' },
+  { label: 'download "file.txt" with data', insert: 'download "', kind: 'keyword', detail: 'Download text as a file' },
+  { label: 'var x = random item of @list', insert: 'var x = random item of @', kind: 'keyword', detail: 'Pick a random list item' },
+  { label: 'var x = date string', insert: 'var x = date string', kind: 'keyword', detail: 'Current date as text' },
+  { label: 'var x = time string', insert: 'var x = time string', kind: 'keyword', detail: 'Current time as text' },
+  { label: 'every frame', insert: 'every frame', kind: 'keyword', detail: 'Run indented lines every animation frame' },
+  { label: 'on resize / scroll / mousemove', insert: 'on ', kind: 'keyword', detail: 'Run code on a global window event' },
+  { label: 'var x = first/last of @list', insert: 'var x = first of @', kind: 'keyword', detail: 'Read first or last list item' },
+  { label: 'var x = count of list', insert: 'var x = count of ', kind: 'keyword', detail: 'Length of a list or text' },
+  { label: 'var x = count of @list', insert: 'var x = count of @', kind: 'keyword', detail: 'Count child elements of a list' },
+  { label: 'post data to "url"', insert: 'post  to "', kind: 'keyword', detail: 'Send JSON data to a URL' },
+  { label: 'fetch "url"', insert: 'fetch "', kind: 'keyword', detail: 'Fetch JSON from a URL and log it' },
+  { label: 'var x = round/floor/ceil/abs n', insert: 'var x = round ', kind: 'keyword', detail: 'Math rounding helpers' },
+  { label: 'var x = replace "old" in "text" with "new"', insert: 'var x = replace "" in "" with ""', kind: 'keyword', detail: 'Replace text parts' },
+  { label: 'var x = split "a,b" by ","', insert: 'var x = split "" by ""', kind: 'keyword', detail: 'Split a text into a list' },
+  { label: 'var x = upper/lower/trim text', insert: 'var x = upper ', kind: 'keyword', detail: 'Uppercase, lowercase or trim a text' },
+  { label: 'var x = length of text', insert: 'var x = length of ', kind: 'keyword', detail: 'Count characters in a text' },
+  { label: 'var x = length of @id', insert: 'var x = length of @', kind: 'keyword', detail: 'Count characters inside an element' },
+  { label: 'var x = html of @id', insert: 'var x = html of @', kind: 'keyword', detail: 'Read the raw HTML of an element' },
+  { label: 'scroll @id by x y', insert: 'scroll @ by 0 0', kind: 'keyword', detail: 'Scroll inside an element by pixels' },
+  { label: 'center @id', insert: 'center @', kind: 'keyword', detail: 'Scroll an element to the middle of the screen' },
+  { label: 'rotate @id by 10deg', insert: 'rotate @ by ', kind: 'keyword', detail: 'Rotate an element' },
+  { label: 'toggle attr name on @id', insert: 'toggle attr name on @', kind: 'keyword', detail: 'Add or remove an attribute' },
+  { label: 'set font size of @id to', insert: 'set font size of @ to ', kind: 'keyword', detail: 'Set the font size of an element' },
+  { label: 'set radius of @id to', insert: 'set radius of @ to ', kind: 'keyword', detail: 'Set the border radius (rounded corners)' },
+  { label: 'set color of @id to', insert: 'set color of @ to ', kind: 'keyword', detail: 'Set the text color of an element' },
+  { label: 'set opacity of @id to', insert: 'set opacity of @ to ', kind: 'keyword', detail: 'Set transparency (0 to 1)' },
+  { label: 'set height of @id to', insert: 'set height of @ to ', kind: 'keyword', detail: 'Set the CSS height of an element' },
+  { label: 'set width of @id to', insert: 'set width of @ to ', kind: 'keyword', detail: 'Set the CSS width of an element' },
+  { label: 'set step of @id to', insert: 'set step of @ to ', kind: 'keyword', detail: 'Set the step attribute (number input)' },
+  { label: 'set max of @id to', insert: 'set max of @ to ', kind: 'keyword', detail: 'Set the max attribute (number input)' },
+  { label: 'set min of @id to', insert: 'set min of @ to ', kind: 'keyword', detail: 'Set the min attribute (number input)' },
+  { label: 'set id of @id to', insert: 'set id of @ to ', kind: 'keyword', detail: 'Change the id of an element' },
   { label: 'submit @form', insert: 'submit @', kind: 'keyword', detail: 'Submit a form' },
   { label: 'select @id', insert: 'select @', kind: 'keyword', detail: 'Select the text of an input' },
   { label: 'function name()', insert: 'function name()', kind: 'keyword', detail: 'Alias for func (reusable action)' },
@@ -2326,6 +2365,281 @@ function restructureYToJS(source) {
     if (submitFormMatch) {
       const m = submitFormMatch;
       output.push(`${pad}document.getElementById("${m[1]}").requestSubmit();`);
+      continue;
+    }
+
+    const setIdMatch = text.match(/^set\s+id\s+of\s+@([a-zA-Z0-9_-]+)\s+to\s+(.+)$/);
+    if (setIdMatch) {
+      const m = setIdMatch;
+      output.push(`${pad}document.getElementById("${m[1]}").id = ${expandRefs(m[2])};`);
+      continue;
+    }
+
+    const setMinMatch = text.match(/^set\s+min\s+of\s+@([a-zA-Z0-9_-]+)\s+to\s+(.+)$/);
+    if (setMinMatch) {
+      const m = setMinMatch;
+      output.push(`${pad}document.getElementById("${m[1]}").min = ${expandRefs(m[2])};`);
+      continue;
+    }
+
+    const setMaxMatch = text.match(/^set\s+max\s+of\s+@([a-zA-Z0-9_-]+)\s+to\s+(.+)$/);
+    if (setMaxMatch) {
+      const m = setMaxMatch;
+      output.push(`${pad}document.getElementById("${m[1]}").max = ${expandRefs(m[2])};`);
+      continue;
+    }
+
+    const setStepMatch = text.match(/^set\s+step\s+of\s+@([a-zA-Z0-9_-]+)\s+to\s+(.+)$/);
+    if (setStepMatch) {
+      const m = setStepMatch;
+      output.push(`${pad}document.getElementById("${m[1]}").step = ${expandRefs(m[2])};`);
+      continue;
+    }
+
+    const setWidthMatch = text.match(/^set\s+width\s+of\s+@([a-zA-Z0-9_-]+)\s+to\s+(.+)$/);
+    if (setWidthMatch) {
+      const m = setWidthMatch;
+      output.push(`${pad}document.getElementById("${m[1]}").style.width = ${expandRefs(m[2])};`);
+      continue;
+    }
+
+    const setHeightMatch = text.match(/^set\s+height\s+of\s+@([a-zA-Z0-9_-]+)\s+to\s+(.+)$/);
+    if (setHeightMatch) {
+      const m = setHeightMatch;
+      output.push(`${pad}document.getElementById("${m[1]}").style.height = ${expandRefs(m[2])};`);
+      continue;
+    }
+
+    const setOpacityMatch = text.match(/^set\s+opacity\s+of\s+@([a-zA-Z0-9_-]+)\s+to\s+(.+)$/);
+    if (setOpacityMatch) {
+      const m = setOpacityMatch;
+      output.push(`${pad}document.getElementById("${m[1]}").style.opacity = ${expandRefs(m[2])};`);
+      continue;
+    }
+
+    const setColorMatch = text.match(/^set\s+color\s+of\s+@([a-zA-Z0-9_-]+)\s+to\s+(.+)$/);
+    if (setColorMatch) {
+      const m = setColorMatch;
+      output.push(`${pad}document.getElementById("${m[1]}").style.color = ${expandRefs(m[2])};`);
+      continue;
+    }
+
+    const setRadiusMatch = text.match(/^set\s+radius\s+of\s+@([a-zA-Z0-9_-]+)\s+to\s+(.+)$/);
+    if (setRadiusMatch) {
+      const m = setRadiusMatch;
+      output.push(`${pad}document.getElementById("${m[1]}").style.borderRadius = ${expandRefs(m[2])};`);
+      continue;
+    }
+
+    const setFontSizeMatch = text.match(/^set\s+font\s+size\s+of\s+@([a-zA-Z0-9_-]+)\s+to\s+(.+)$/);
+    if (setFontSizeMatch) {
+      const m = setFontSizeMatch;
+      output.push(`${pad}document.getElementById("${m[1]}").style.fontSize = ${expandRefs(m[2])};`);
+      continue;
+    }
+
+    const toggleAttrMatch = text.match(/^toggle\s+attr\s+([a-zA-Z][a-zA-Z0-9-]*)\s+on\s+@([a-zA-Z0-9_-]+)$/);
+    if (toggleAttrMatch) {
+      const m = toggleAttrMatch;
+      output.push(`${pad}(() => { const __e = document.getElementById("${m[2]}"); __e.hasAttribute("${m[1]}") ? __e.removeAttribute("${m[1]}") : __e.setAttribute("${m[1]}", ""); })();`);
+      continue;
+    }
+
+    const rotateElMatch = text.match(/^rotate\s+@([a-zA-Z0-9_-]+)\s+by\s+(.+)$/);
+    if (rotateElMatch) {
+      const m = rotateElMatch;
+      output.push(`${pad}document.getElementById("${m[1]}").style.rotate = ${expandRefs(m[2])};`);
+      continue;
+    }
+
+    const centerElMatch = text.match(/^center\s+@([a-zA-Z0-9_-]+)$/);
+    if (centerElMatch) {
+      const m = centerElMatch;
+      output.push(`${pad}document.getElementById("${m[1]}").scrollIntoView({ block: "center", behavior: "smooth" });`);
+      continue;
+    }
+
+    const scrollByMatch = text.match(/^scroll\s+@([a-zA-Z0-9_-]+)\s+by\s+([^\s]+)\s+([^\s]+)$/);
+    if (scrollByMatch) {
+      const m = scrollByMatch;
+      output.push(`${pad}document.getElementById("${m[1]}").scrollBy(${m[2]}, ${m[3]});`);
+      continue;
+    }
+
+    const varHtmlMatch = text.match(/^var\s+([a-zA-Z0-9_$]+)\s*=\s*html\s+of\s+@([a-zA-Z0-9_-]+)$/);
+    if (varHtmlMatch) {
+      const m = varHtmlMatch;
+      output.push(`${pad}let ${m[1]} = document.getElementById("${m[2]}").innerHTML;`);
+      continue;
+    }
+
+    const varLengthElMatch = text.match(/^var\s+([a-zA-Z0-9_$]+)\s*=\s*length\s+of\s+@([a-zA-Z0-9_-]+)$/);
+    if (varLengthElMatch) {
+      const m = varLengthElMatch;
+      output.push(`${pad}let ${m[1]} = document.getElementById("${m[2]}").textContent.length;`);
+      continue;
+    }
+
+    const varLengthMatch = text.match(/^var\s+([a-zA-Z0-9_$]+)\s*=\s*length\s+of\s+(.+)$/);
+    if (varLengthMatch) {
+      const m = varLengthMatch;
+      output.push(`${pad}let ${m[1]} = (${expandRefs(m[2])}).length;`);
+      continue;
+    }
+
+    const varStringOpsMatch = text.match(/^var\s+([a-zA-Z0-9_$]+)\s*=\s*(upper|lower|trim)\s+(.+)$/);
+    if (varStringOpsMatch) {
+      const m = varStringOpsMatch;
+      output.push(`${pad}let ${m[1]} = (${expandRefs(m[3])})[({upper:"toUpperCase",lower:"toLowerCase",trim:"trim"})[${JSON.stringify(m[2])}]]();`);
+      continue;
+    }
+
+    const varSplitMatch = text.match(/^var\s+([a-zA-Z0-9_$]+)\s*=\s*split\s+(.+?)\s+by\s+("[^"]*"|'[^']*')$/);
+    if (varSplitMatch) {
+      const m = varSplitMatch;
+      output.push(`${pad}let ${m[1]} = (${expandRefs(m[2])}).split(${m[3]});`);
+      continue;
+    }
+
+    const varReplaceMatch = text.match(/^var\s+([a-zA-Z0-9_$]+)\s*=\s*replace\s+("[^"]*"|'[^']*')\s+in\s+(.+?)\s+with\s+(.+)$/);
+    if (varReplaceMatch) {
+      const m = varReplaceMatch;
+      output.push(`${pad}let ${m[1]} = (${expandRefs(m[3])}).split(${m[2]}).join(${expandRefs(m[4])});`);
+      continue;
+    }
+
+    const varMathMatch = text.match(/^var\s+([a-zA-Z0-9_$]+)\s*=\s*(round|floor|ceil|abs)\s+(.+)$/);
+    if (varMathMatch) {
+      const m = varMathMatch;
+      output.push(`${pad}let ${m[1]} = Math.${m[2]}(${expandRefs(m[3])});`);
+      continue;
+    }
+
+    const fetchUrlMatch = text.match(/^fetch\s+(.+)$/);
+    if (fetchUrlMatch) {
+      const m = fetchUrlMatch;
+      output.push(`${pad}fetch(${quoteOf(m[1])}).then(function(r){ return r.json(); }).then(function(d){ console.log(d); }).catch(function(e){ console.error(e); });`);
+      continue;
+    }
+
+    const postJsonMatch = text.match(/^post\s+(.+)\s+to\s+(.+)$/);
+    if (postJsonMatch) {
+      const m = postJsonMatch;
+      output.push(`${pad}fetch(${quoteOf(m[2])}, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(${expandRefs(m[1])}) }).then(function(r){ return r.json(); }).then(function(d){ console.log(d); }).catch(function(e){ console.error(e); });`);
+      continue;
+    }
+
+    const varCountElMatch = text.match(/^var\s+([a-zA-Z0-9_$]+)\s*=\s*count\s+of\s+@([a-zA-Z0-9_-]+)$/);
+    if (varCountElMatch) {
+      const m = varCountElMatch;
+      output.push(`${pad}let ${m[1]} = document.getElementById("${m[2]}").children.length;`);
+      continue;
+    }
+
+    const varCountListMatch = text.match(/^var\s+([a-zA-Z0-9_$]+)\s*=\s*count\s+of\s+(.+)$/);
+    if (varCountListMatch) {
+      const m = varCountListMatch;
+      output.push(`${pad}let ${m[1]} = (${expandRefs(m[2])}).length;`);
+      continue;
+    }
+
+    const varFirstLastMatch = text.match(/^var\s+([a-zA-Z0-9_$]+)\s*=\s*(first|last)\s+of\s+@([a-zA-Z0-9_-]+)$/);
+    if (varFirstLastMatch) {
+      const m = varFirstLastMatch;
+      output.push(`${pad}let ${m[1]} = (document.getElementById("${m[3]}").${m[2] === "first" ? "firstElementChild" : "lastElementChild"} || { textContent: "" }).textContent;`);
+      continue;
+    }
+
+    const onGlobalEventsMatch = text.match(/^on\s+(resize|scroll|mousemove)$/);
+    if (onGlobalEventsMatch) {
+      const m = onGlobalEventsMatch;
+      output.push(`${pad}window.addEventListener("${m[1]}", (event) => {`);
+      blockStack.push({ indent, closer: '});' });
+      continue;
+    }
+
+    const everyFrameMatch = text.match(/^every\s+frame$/);
+    if (everyFrameMatch) {
+      const m = everyFrameMatch;
+      output.push(`${pad}const __tick = () => {`);
+      blockStack.push({ indent, closer: '}; requestAnimationFrame(__tick);' });
+      continue;
+    }
+
+    const varTimeStringMatch = text.match(/^var\s+([a-zA-Z0-9_$]+)\s*=\s*time string$/);
+    if (varTimeStringMatch) {
+      const m = varTimeStringMatch;
+      output.push(`${pad}let ${m[1]} = new Date().toLocaleTimeString();`);
+      continue;
+    }
+
+    const varDateStringMatch = text.match(/^var\s+([a-zA-Z0-9_$]+)\s*=\s*date string$/);
+    if (varDateStringMatch) {
+      const m = varDateStringMatch;
+      output.push(`${pad}let ${m[1]} = new Date().toLocaleDateString();`);
+      continue;
+    }
+
+    const varRandomItemMatch = text.match(/^var\s+([a-zA-Z0-9_$]+)\s*=\s*random\s+item\s+of\s+@([a-zA-Z0-9_-]+)$/);
+    if (varRandomItemMatch) {
+      const m = varRandomItemMatch;
+      output.push(`${pad}let ${m[1]} = (() => { const __c = document.getElementById("${m[2]}").children; return __c.length ? __c[Math.floor(Math.random() * __c.length)].textContent : ""; })();`);
+      continue;
+    }
+
+    const downloadFileMatch = text.match(/^download\s+("[^"]+"|[^\s]+)\s+with\s+(.+)$/);
+    if (downloadFileMatch) {
+      const m = downloadFileMatch;
+      output.push(`${pad}(() => { const __a = document.createElement("a"); __a.href = URL.createObjectURL(new Blob([${expandRefs(m[2])}], { type: "text/plain" })); __a.download = ${quoteOf(m[1])}; __a.click(); URL.revokeObjectURL(__a.href); })();`);
+      continue;
+    }
+
+    const addOptionMatch = text.match(/^add\s+option\s+("[^"]+"|[^\s]+)\s+to\s+@([a-zA-Z0-9_-]+)$/);
+    if (addOptionMatch) {
+      const m = addOptionMatch;
+      output.push(`${pad}document.getElementById("${m[2]}").insertAdjacentHTML("beforeend", "<option>" + ${quoteOf(m[1])} + "</option>");`);
+      continue;
+    }
+
+    const printPageMatch = text.match(/^print$/);
+    if (printPageMatch) {
+      const m = printPageMatch;
+      output.push(`${pad}window.print();`);
+      continue;
+    }
+
+    const fullscreenMatch = text.match(/^fullscreen$/);
+    if (fullscreenMatch) {
+      const m = fullscreenMatch;
+      output.push(`${pad}document.documentElement.requestFullscreen();`);
+      continue;
+    }
+
+    const exitFullscreenMatch = text.match(/^exit\s+fullscreen$/);
+    if (exitFullscreenMatch) {
+      const m = exitFullscreenMatch;
+      output.push(`${pad}document.exitFullscreen();`);
+      continue;
+    }
+
+    const clearConsoleMatch = text.match(/^clear\s+console$/);
+    if (clearConsoleMatch) {
+      const m = clearConsoleMatch;
+      output.push(`${pad}console.clear();`);
+      continue;
+    }
+
+    const warnMsgMatch = text.match(/^warn\s+(.+)$/);
+    if (warnMsgMatch) {
+      const m = warnMsgMatch;
+      output.push(`${pad}console.warn(${expandRefs(m[1])});`);
+      continue;
+    }
+
+    const errorMsgMatch = text.match(/^error\s+(.+)$/);
+    if (errorMsgMatch) {
+      const m = errorMsgMatch;
+      output.push(`${pad}console.error(${expandRefs(m[1])});`);
       continue;
     }
 
