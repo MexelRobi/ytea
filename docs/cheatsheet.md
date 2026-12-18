@@ -103,6 +103,7 @@ var x = ask "…"
 
 - [UI language](ui-language.md)
 - [Y language](y-language.md)
+- [Language catalog](language-catalog.md)
 - [Examples](examples.md)
 - [Compiler](compiler.md)
 - [README](../README.md)

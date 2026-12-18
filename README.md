@@ -71,6 +71,7 @@ on click @go
 |-----|----------------|
 | [docs/ui-language.md](docs/ui-language.md) | `#UI//` tags, attributes, CSS modifiers, centering |
 | [docs/y-language.md](docs/y-language.md) | Full `#Y//` reference (events, loops, helpers) |
+| [docs/language-catalog.md](docs/language-catalog.md) | Auto-generated reference of every `#Y//` rule and its JavaScript output |
 | [docs/examples.md](docs/examples.md) | Copy-paste patterns |
 | [docs/compiler.md](docs/compiler.md) | How compile / preview / export work |
 | [docs/cheatsheet.md](docs/cheatsheet.md) | One-page cheat sheet |

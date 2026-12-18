@@ -45,7 +45,7 @@ Reference them from `#UI//` with normal paths, e.g. `img(src="images/logo.png")`
 |--------|--------|
 | **Compile** | Builds the HTML document + status |
 | **Run** | Opens a popup with the ZenoPack standalone HTML (compiled site + assets) |
-| **Export** | Packs compiled `index.html` + all assets into a `.zenopack`, then embeds that into a standalone `.html` download |
+| **Export** | Builds compiled `index.html`, includes all project assets, and downloads a standalone `.html` file containing the ZenoPack bundle |
 
 Shortcuts: `Ctrl/Cmd+S` compile · `Ctrl/Cmd+Enter` run.
 
